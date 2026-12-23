@@ -8,9 +8,9 @@ export interface GpuProfile {
   vramBytes: number | null;
   /** System memory the GPU can borrow (integrated GPUs, Apple unified memory). */
   sharedMemoryBytes: number | null;
-  /** Null means the probe could not tell. Engine routing must treat null as false. */
+  /** Null means the probe could not tell. */
   vulkanSupported: boolean | null;
-  /** Null means the probe could not tell. Engine routing must treat null as false. */
+  /** Null means the probe could not tell. Routing then assumes no, except on NVIDIA, where Magnitude can use CUDA. */
   shaderBufferInt64Atomics: boolean | null;
 }
 
