@@ -16,6 +16,10 @@
 }
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
+
   html,
   body,
   #root {
@@ -99,6 +103,13 @@
   box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.35);
 }
 
+/* High-contrast focus ring inside cobalt fills (slate-100 on cobalt >= 4.6:1). */
+.control-primary:focus-visible,
+.switch-key-active:focus-visible {
+  outline: 2px solid var(--color-slate-100);
+  outline-offset: -3px;
+}
+
 .control:disabled,
 .control-primary:disabled {
   opacity: 0.45;
@@ -134,15 +145,18 @@
   animation: led-breathe 2.4s ease-in-out infinite;
 }
 
-/* Slim, dark scrollbars for independent zone scrolling. */
+/* Slim, dark Chromium scrollbars without native arrow buttons. */
 .zone-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-edge) transparent;
+  scrollbar-gutter: stable;
 }
 
 .zone-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
+}
+
+.zone-scroll::-webkit-scrollbar-button {
+  display: none;
 }
 
 .zone-scroll::-webkit-scrollbar-track {

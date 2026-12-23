@@ -15,7 +15,7 @@ export function formatNumber(value: number): string {
 
 export function formatContextTokens(tokens: number): string {
   if (tokens >= 1024 && tokens % 1024 === 0) {
-    return `${tokens / 1024}K (${formatNumber(tokens)})`;
+    return `${tokens / 1024}K`;
   }
   return `${formatNumber(tokens)} tok`;
 }
@@ -29,6 +29,10 @@ export function formatClockTime(epochMs: number): string {
   });
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 export function formatEventTimestamp(epochMs: number): string {
   const date = new Date(epochMs);
   const now = new Date();
@@ -37,10 +41,10 @@ export function formatEventTimestamp(epochMs: number): string {
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();
 
-  const time = formatClockTime(epochMs);
-  if (sameDay) return time;
-  const day = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  return `${day} ${time}`;
+  if (sameDay) {
+    return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+  }
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
 export function formatRelativeTime(epochMs: number): string {

@@ -2,7 +2,6 @@ import {
   MISSION_MESSAGE_MAX_LENGTH,
   type MissionEvent,
   type MissionSession,
-  type Workspace,
 } from '@fuse/shared';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
@@ -16,7 +15,7 @@ import { AlertIcon } from './Icons.tsx';
 interface CenterCanvasProps {
   mission: MissionSession | null;
   recentMission: MissionSession | null;
-  workspaces: Workspace[];
+  prioritizeAddWorkspace: boolean;
   events: MissionEvent[];
   eventsLoading: boolean;
   eventsError: string | null;
@@ -38,25 +37,25 @@ function TimelineRow({ event }: { event: MissionEvent }) {
         : 'NOTE';
 
   return (
-    <li className="grid grid-cols-1 items-baseline gap-x-3 gap-y-0.5 border-b border-edge px-4 py-2 sm:grid-cols-[8.25rem_4.5rem_minmax(0,1fr)]">
+    <li className="grid min-h-[28px] grid-cols-1 items-baseline gap-x-3 gap-y-0.5 border-b border-edge px-4 py-[4px] sm:grid-cols-[5.25rem_3.75rem_minmax(0,1fr)]">
       <time
         dateTime={new Date(event.createdAt).toISOString()}
-        className="font-mono text-[11px] whitespace-nowrap text-slate-400 tabular-nums"
+        className="font-mono text-[11px] leading-[19px] whitespace-nowrap text-slate-400 tabular-nums"
       >
         {timeText}
       </time>
-      <span className="font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase">
+      <span className="font-mono text-[11px] leading-[19px] font-medium tracking-[0.04em] text-slate-300 uppercase">
         {typeLabel}
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 leading-[19px]">
         {event.kind === 'created' ? (
-          <span className="text-xs text-slate-300">Initialized in Plan</span>
+          <span className="text-xs leading-[19px] text-slate-300">Initialized in Plan</span>
         ) : event.kind === 'stage-changed' ? (
-          <span className="font-mono text-xs text-slate-100">
+          <span className="font-mono text-xs leading-[19px] text-slate-100">
             {STAGE_LABELS[event.from]} → {STAGE_LABELS[event.to]}
           </span>
         ) : (
-          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-slate-100">
+          <p className="text-xs leading-[19px] break-words whitespace-pre-wrap text-slate-100">
             {event.text}
           </p>
         )}
@@ -68,7 +67,7 @@ function TimelineRow({ event }: { event: MissionEvent }) {
 export function CenterCanvas({
   mission,
   recentMission,
-  workspaces,
+  prioritizeAddWorkspace,
   events,
   eventsLoading,
   eventsError,
@@ -149,7 +148,16 @@ export function CenterCanvas({
     }
   }
 
+  const addWorkspaceAction = {
+    id: 'add-workspace',
+    label: addingWorkspace ? 'Opening folder picker' : 'Add workspace',
+    meta: null,
+    onClick: onAddWorkspace,
+    disabled: addingWorkspace,
+  };
+
   const actions = [
+    ...(prioritizeAddWorkspace ? [addWorkspaceAction] : []),
     ...(recentMission
       ? [
           {
@@ -182,13 +190,7 @@ export function CenterCanvas({
       onClick: () => onQuickLaunchMission('Refactor: '),
       disabled: false,
     },
-    {
-      id: 'add-workspace',
-      label: addingWorkspace ? 'Opening folder picker' : 'Add workspace',
-      meta: `${workspaces.length}`,
-      onClick: onAddWorkspace,
-      disabled: addingWorkspace,
-    },
+    ...(!prioritizeAddWorkspace ? [addWorkspaceAction] : []),
   ];
 
   const charCount = draft.length;
@@ -241,10 +243,17 @@ export function CenterCanvas({
               <h1 className="min-w-0 flex-1 text-base font-semibold leading-snug break-words text-slate-100">
                 {mission.title}
               </h1>
-              {mission.status !== 'active' && (
-                <span className="shrink-0 pt-0.5 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase">
+              {mission.status === 'failed' ? (
+                <span className="inline-flex shrink-0 items-center gap-1 pt-0.5 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-100 uppercase">
+                  <AlertIcon width={11} height={11} className="shrink-0" />
                   {MISSION_STATUS_LABELS[mission.status]}
                 </span>
+              ) : (
+                mission.status !== 'active' && (
+                  <span className="shrink-0 pt-0.5 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase">
+                    {MISSION_STATUS_LABELS[mission.status]}
+                  </span>
+                )
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-0.5 font-mono text-[11px] text-slate-400">

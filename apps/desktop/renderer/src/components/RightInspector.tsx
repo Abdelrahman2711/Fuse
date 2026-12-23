@@ -16,6 +16,10 @@ import {
 import { AlertIcon, RefreshIcon } from './Icons.tsx';
 import { type LedState, StatusLed } from './StatusLed.tsx';
 
+function capitalize(value: string): string {
+  return value.length === 0 ? value : `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
 function SectionHeader({
   title,
   right,
@@ -33,68 +37,62 @@ function SectionHeader({
   );
 }
 
-function Meter({ percent }: { percent: number }) {
-  const clamped = Math.max(0, Math.min(100, percent));
-  return (
-    <div aria-hidden="true" className="h-[2px] w-11 shrink-0 overflow-hidden bg-edge">
-      <div
-        className="h-full bg-slate-300 transition-[width] duration-100"
-        style={{ width: `${clamped}%` }}
-      />
-    </div>
-  );
-}
-
 function ReadoutRow({
   label,
   value,
   unit,
-  reserveUnit = false,
   percent,
+  tone = 'static',
   unavailable = false,
   wrapValue = false,
 }: {
   label: string;
   value: string;
   unit?: string;
-  reserveUnit?: boolean;
   percent?: number | null;
+  tone?: 'live' | 'static';
   unavailable?: boolean;
   wrapValue?: boolean;
 }) {
-  const showUnitSlot = !unavailable && (unit !== undefined || reserveUnit);
   const showMeter = !unavailable && percent !== undefined && percent !== null;
+  const clamped = showMeter ? Math.max(0, Math.min(100, percent)) : 0;
+  const valueClass =
+    tone === 'live'
+      ? 'font-mono text-xs font-medium text-slate-100 tabular-nums'
+      : 'font-mono text-xs font-normal text-slate-300 tabular-nums';
 
   return (
     <div
-      className={`grid min-h-7 items-center gap-x-2 border-b border-edge px-3 ${
-        showMeter ? 'grid-cols-[4.25rem_2.75rem_minmax(0,1fr)]' : 'grid-cols-[auto_minmax(0,1fr)]'
-      } ${wrapValue ? 'items-start py-1.5' : 'py-1'}`}
+      className={`relative grid min-h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 px-3 ${
+        showMeter ? 'pb-[5px] pt-1' : wrapValue ? 'border-b border-edge py-1.5' : 'border-b border-edge py-1'
+      }`}
     >
       <span className="shrink-0 text-xs text-slate-400">{label}</span>
-      {showMeter && <Meter percent={percent} />}
-      <div
-        className={`flex min-w-0 items-center justify-end gap-2 ${
-          wrapValue ? 'text-right' : 'whitespace-nowrap'
-        }`}
-      >
+      <div className="min-w-0 text-right">
         {unavailable ? (
           <span className="text-[11px] text-slate-400">Not measured</span>
         ) : (
-          <span
-            className={`font-mono text-xs text-slate-100 tabular-nums ${
-              wrapValue ? 'min-w-0 break-words' : ''
-            }`}
-          >
+          <span className={`${valueClass} ${wrapValue ? 'break-words' : 'whitespace-nowrap'}`}>
             {value}
-          </span>
-        )}
-        {showUnitSlot && (
-          <span className="w-7 shrink-0 text-left font-mono text-[11px] text-slate-400 tabular-nums">
-            {unit ?? ''}
+            {unit !== undefined && (
+              <span className="ml-1 font-mono text-[11px] font-normal text-slate-400 tabular-nums">
+                {unit}
+              </span>
+            )}
           </span>
         )}
       </div>
+      {showMeter && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-3 bottom-0 left-3 h-[2px] bg-edge"
+        >
+          <div
+            className="h-full bg-slate-300 transition-[width] duration-100"
+            style={{ width: `${clamped}%` }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -102,22 +100,31 @@ function ReadoutRow({
 function CapabilityRow({
   label,
   value,
+  monoLabel = false,
 }: {
   label: string;
   value: boolean | null;
+  monoLabel?: boolean;
 }) {
+  const statusText = value === true ? 'Supported' : value === false ? 'Unsupported' : 'Unknown';
+
   return (
-    <div className="flex min-h-7 items-center justify-between gap-2 border-b border-edge px-3 py-1">
-      <span className="min-w-0 truncate font-mono text-[11px] text-slate-400" title={label}>
+    <div className="grid min-h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 border-b border-edge px-3 py-1">
+      <span
+        className={`min-w-0 truncate text-slate-400 ${
+          monoLabel ? 'font-mono text-[11px]' : 'text-xs'
+        }`}
+        title={label}
+      >
         {label}
       </span>
-      {value === true ? (
-        <StatusLed state="on" label="Supported" mono />
-      ) : (
-        <span className="shrink-0 font-mono text-[11px] text-slate-400">
-          {value === false ? 'Unsupported' : 'Unknown'}
-        </span>
-      )}
+      <span
+        className={`text-right font-mono text-xs font-normal whitespace-nowrap ${
+          value === true ? 'text-slate-300' : 'text-slate-400'
+        }`}
+      >
+        {statusText}
+      </span>
     </div>
   );
 }
@@ -125,19 +132,14 @@ function CapabilityRow({
 function GpuRows({ gpu, index }: { gpu: GpuProfile; index: number }) {
   return (
     <div>
-      <div className="flex h-7 items-center justify-between gap-2 border-b border-edge px-3">
+      <div className="grid h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
         <span className="font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase">
           GPU {index + 1}
         </span>
         <span className="font-mono text-[11px] text-slate-400 uppercase">{gpu.vendor}</span>
       </div>
       <ReadoutRow label="Model" value={gpu.name} wrapValue />
-      <ReadoutRow
-        label="Driver"
-        value={gpu.driverVersion ?? 'Not reported'}
-        unavailable={false}
-        wrapValue
-      />
+      <ReadoutRow label="Driver" value={gpu.driverVersion ?? 'Not reported'} wrapValue />
       <ReadoutRow
         label="Dedicated VRAM"
         value={gpu.vramBytes !== null ? formatBytes(gpu.vramBytes) : ''}
@@ -151,7 +153,11 @@ function GpuRows({ gpu, index }: { gpu: GpuProfile; index: number }) {
         />
       )}
       <CapabilityRow label="Vulkan" value={gpu.vulkanSupported} />
-      <CapabilityRow label="shaderBufferInt64Atomics" value={gpu.shaderBufferInt64Atomics} />
+      <CapabilityRow
+        label="shaderBufferInt64Atomics"
+        value={gpu.shaderBufferInt64Atomics}
+        monoLabel
+      />
     </div>
   );
 }
@@ -202,7 +208,7 @@ export function RightInspector({
       className="flex min-h-0 flex-col border-edge bg-surface max-[959px]:border-t min-[960px]:border-l"
     >
       <div className="zone-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {/* Telemetry readout table */}
+        {/* Live telemetry readout table */}
         <section aria-label="Live telemetry" className="shrink-0">
           <SectionHeader
             title="Telemetry"
@@ -226,6 +232,7 @@ export function RightInspector({
               }
               unit="%"
               percent={telemetry?.cpuLoadPercent ?? null}
+              tone="live"
               unavailable={telemetry === null || telemetry.cpuLoadPercent === null}
             />
             <ReadoutRow
@@ -236,6 +243,7 @@ export function RightInspector({
                   : ''
               }
               percent={ramPercent}
+              tone="live"
               unavailable={ram === null}
             />
             <ReadoutRow
@@ -246,6 +254,7 @@ export function RightInspector({
                   : ''
               }
               unit="%"
+              tone="live"
               unavailable={telemetry === null || telemetry.gpuLoadPercent === null}
             />
             <ReadoutRow
@@ -255,18 +264,19 @@ export function RightInspector({
                   ? formatBytes(telemetry.vramUsedBytes)
                   : ''
               }
+              tone="live"
               unavailable={telemetry === null || telemetry.vramUsedBytes === null}
             />
             <ReadoutRow
               label="Tokens in"
               value={telemetry ? formatNumber(telemetry.inputTokens) : ''}
-              reserveUnit
+              tone="live"
               unavailable={telemetry === null}
             />
             <ReadoutRow
               label="Tokens out"
               value={telemetry ? formatNumber(telemetry.outputTokens) : ''}
-              reserveUnit
+              tone="live"
               unavailable={telemetry === null}
             />
             <ReadoutRow
@@ -277,16 +287,18 @@ export function RightInspector({
                   : ''
               }
               unit="t/s"
+              tone="live"
               unavailable={telemetry === null || telemetry.tokensPerSecond === null}
             />
             <ReadoutRow
               label="Latency"
               value={
                 telemetry?.latencyMs !== null && telemetry
-                  ? `${Math.round(telemetry.latencyMs)}`
+                  ? formatNumber(Math.round(telemetry.latencyMs))
                   : ''
               }
               unit="ms"
+              tone="live"
               unavailable={telemetry === null || telemetry.latencyMs === null}
             />
           </div>
@@ -349,17 +361,18 @@ export function RightInspector({
                 label="Cores"
                 value={
                   hardware.cpu.physicalCores !== null
-                    ? `${hardware.cpu.physicalCores} / ${hardware.cpu.logicalCores} thr`
-                    : `${hardware.cpu.logicalCores} thr`
+                    ? `${hardware.cpu.physicalCores} cores / ${hardware.cpu.logicalCores} threads`
+                    : `${hardware.cpu.logicalCores} threads`
                 }
               />
               <ReadoutRow label="RAM total" value={formatBytes(hardware.ram.totalBytes)} />
-              <ReadoutRow label="RAM free" value={formatBytes(hardware.ram.freeBytes)} />
               <ReadoutRow label="Scanned" value={formatClockTime(hardware.scannedAt)} />
               {hardware.gpus.length === 0 ? (
-                <div className="flex h-7 items-center justify-between border-b border-edge px-3">
+                <div className="grid min-h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 border-b border-edge px-3 py-1">
                   <span className="text-xs text-slate-400">GPU</span>
-                  <span className="font-mono text-[11px] text-slate-400">None detected</span>
+                  <span className="text-right font-mono text-[11px] text-slate-400">
+                    None detected
+                  </span>
                 </div>
               ) : (
                 hardware.gpus.map((gpu, idx) => (
@@ -367,11 +380,11 @@ export function RightInspector({
                 ))
               )}
             </div>
-          ) : (
+          ) : !hardwareError ? (
             <p className="border-b border-edge px-3 py-3 text-xs text-slate-400">
               No hardware profile.
             </p>
-          )}
+          ) : null}
         </section>
 
         {/* Local Brain readout table */}
@@ -425,17 +438,19 @@ export function RightInspector({
                 label="Engine"
                 value={engine.engine === 'none' ? 'None' : RUNTIME_LABELS[engine.engine]}
               />
+              {engine.recommendation.runtime !== engine.engine && (
+                <ReadoutRow
+                  label="Recommended"
+                  value={RUNTIME_LABELS[engine.recommendation.runtime]}
+                />
+              )}
               <ReadoutRow
                 label="Loaded model"
                 value={engine.runningModelId ?? 'None'}
                 wrapValue
               />
               <ReadoutRow
-                label="Recommended"
-                value={RUNTIME_LABELS[engine.recommendation.runtime]}
-              />
-              <ReadoutRow
-                label="Target model"
+                label="Model"
                 value={engine.recommendation.modelId ?? 'None'}
                 wrapValue
               />
@@ -459,7 +474,7 @@ export function RightInspector({
               />
               <ReadoutRow
                 label="Tier"
-                value={engine.recommendation.tier ?? ''}
+                value={engine.recommendation.tier !== null ? capitalize(engine.recommendation.tier) : ''}
                 unavailable={engine.recommendation.tier === null}
               />
 
@@ -486,10 +501,10 @@ export function RightInspector({
                   return (
                     <li
                       key={id}
-                      className="grid h-8 grid-cols-[minmax(0,1fr)_auto_4.5rem] items-center gap-2 border-b border-edge px-3"
+                      className="grid h-8 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline content-center gap-2 border-b border-edge px-3"
                     >
                       <div className="flex min-w-0 items-baseline gap-1.5">
-                        <span className="truncate text-xs font-medium text-slate-100">
+                        <span className="truncate text-xs font-normal text-slate-300">
                           {RUNTIME_LABELS[id]}
                         </span>
                         {isRecommended && (
@@ -501,7 +516,12 @@ export function RightInspector({
                       <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
                         {rt.version !== null ? `v${rt.version}` : ''}
                       </span>
-                      <StatusLed state={state} label={stateLabel} mono />
+                      <StatusLed
+                        state={state}
+                        label={stateLabel}
+                        mono
+                        className="justify-self-end"
+                      />
                     </li>
                   );
                 })}
@@ -509,7 +529,7 @@ export function RightInspector({
 
               {engine.engine !== 'none' && (
                 <div>
-                  <div className="flex h-7 items-center justify-between border-b border-edge px-3">
+                  <div className="grid h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
                     <h3 className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
                       Models
                     </h3>
@@ -528,9 +548,9 @@ export function RightInspector({
                       {engine.availableModels.map((model) => (
                         <li
                           key={model.id}
-                          className="flex min-h-7 items-center justify-between gap-2 border-b border-edge px-3 py-1 font-mono text-[11px]"
+                          className="grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 border-b border-edge px-3 py-1 font-mono text-[11px]"
                         >
-                          <span className="min-w-0 truncate text-slate-100" title={model.id}>
+                          <span className="min-w-0 truncate text-slate-300" title={model.id}>
                             {model.id}
                           </span>
                           <span className="shrink-0 text-slate-400 tabular-nums">

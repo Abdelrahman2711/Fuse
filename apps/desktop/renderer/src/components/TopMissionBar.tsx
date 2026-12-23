@@ -102,27 +102,29 @@ export function TopMissionBar({
                     }`}
                     title={disabledReason ?? `${STAGE_LABELS[stage]} — ${STAGE_DESCRIPTIONS[stage]}`}
                     onClick={() => onChangeStage(stage)}
-                    className={`flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-100 focus-visible:relative focus-visible:z-10 ${radiusClass} ${
+                    className={`flex h-7 items-center justify-center px-2.5 whitespace-nowrap transition-colors duration-100 focus-visible:relative focus-visible:z-10 ${radiusClass} ${
                       isCurrent
                         ? 'switch-key-active font-semibold'
                         : isCompleted
-                          ? 'bg-chassis text-slate-100 hover:bg-surface'
-                          : 'bg-chassis text-slate-400 hover:bg-surface hover:text-slate-100'
+                          ? 'bg-chassis font-medium text-slate-100 hover:bg-surface'
+                          : 'bg-chassis font-medium text-slate-400 hover:bg-surface hover:text-slate-100'
                     } ${
                       stepperDisabled
                         ? 'cursor-not-allowed opacity-45'
                         : 'cursor-pointer active:translate-y-px'
                     }`}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`font-mono text-[11px] tabular-nums ${
-                        isCurrent ? 'text-slate-100' : 'text-slate-400'
-                      }`}
-                    >
-                      {index + 1}
+                    <span className="inline-flex items-baseline gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className={`font-mono text-[11px] leading-none tabular-nums ${
+                          isCurrent ? 'text-slate-100' : 'text-slate-400'
+                        }`}
+                      >
+                        {index + 1}
+                      </span>
+                      <span className="text-xs leading-none">{STAGE_LABELS[stage]}</span>
                     </span>
-                    <span>{STAGE_LABELS[stage]}</span>
                   </button>
                 </li>
               );

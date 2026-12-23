@@ -28,10 +28,10 @@ export function StatusLed({
   className = '',
 }: StatusLedProps) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${className}`}>
+    <span className={`inline-flex items-baseline gap-1.5 whitespace-nowrap ${className}`}>
       <span
         aria-hidden="true"
-        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[state]}`}
+        className={`relative -top-[1px] inline-block h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[state]}`}
       />
       <span
         className={`text-[11px] font-medium leading-none ${

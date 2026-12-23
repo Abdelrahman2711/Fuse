@@ -385,6 +385,8 @@ export function App() {
   const hasPanelError = Boolean(
     workspacesError || missionsError || agentsError || hardwareError || engineError,
   );
+  const needsFirstWorkspace =
+    !workspacesLoading && !workspacesError && workspaces.length === 0;
   const systemStatus: SystemStatus = hasPanelError
     ? 'degraded'
     : hardwareScanning
@@ -404,7 +406,7 @@ export function App() {
         onChangeMockPreset={client.isMock ? handleChangeMockPreset : undefined}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 min-[960px]:grid-cols-[15.5rem_minmax(0,1fr)_20rem] min-[1500px]:grid-cols-[16.5rem_minmax(0,1fr)_21rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 min-[960px]:grid-cols-[17rem_minmax(0,1fr)_20rem] min-[1500px]:grid-cols-[17.5rem_minmax(0,1fr)_21rem]">
         <LeftRail
           workspaces={workspaces}
           workspacesLoading={workspacesLoading}
@@ -434,7 +436,7 @@ export function App() {
         <CenterCanvas
           mission={selectedMission}
           recentMission={recentMission}
-          workspaces={workspaces}
+          prioritizeAddWorkspace={needsFirstWorkspace}
           events={events}
           eventsLoading={eventsLoading}
           eventsError={eventsError}

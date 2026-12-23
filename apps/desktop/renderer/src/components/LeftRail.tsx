@@ -123,18 +123,22 @@ export function LeftRail({
     ? missions.filter((m) => m.workspacePath === selectedWorkspacePath)
     : missions;
 
+  const needsFirstWorkspace =
+    !workspacesLoading && !workspacesError && workspaces.length === 0;
+
   const engineFooter = (() => {
     if (engineLoading && !engine) {
-      return { state: 'off' as LedState, label: 'Loading', summary: 'Checking' };
+      return { isError: false, state: 'off' as LedState, label: 'Loading', summary: 'Checking' };
     }
     if (engineError && !engine) {
-      return { state: 'off' as LedState, label: 'Error', summary: 'Unavailable' };
+      return { isError: true, state: 'off' as LedState, label: 'Error', summary: 'Unavailable' };
     }
     if (!engine) {
-      return { state: 'off' as LedState, label: 'Unknown', summary: '—' };
+      return { isError: false, state: 'off' as LedState, label: 'Unknown', summary: '—' };
     }
     if (engine.engine === 'none') {
       return {
+        isError: false,
         state: 'off' as LedState,
         label: 'No engine',
         summary: `Rec: ${RUNTIME_LABELS[engine.recommendation.runtime]}`,
@@ -142,6 +146,7 @@ export function LeftRail({
     }
     const runtime = engine.runtimes[engine.engine];
     return {
+      isError: false,
       state: runtime.running ? ('on' as LedState) : ('off' as LedState),
       label: runtime.running ? 'Running' : 'Stopped',
       summary: RUNTIME_LABELS[engine.engine],
@@ -158,14 +163,16 @@ export function LeftRail({
         <section aria-label="Workspaces" className="shrink-0">
           <SectionHeader
             title="Workspaces"
-            count={workspacesLoading ? undefined : workspaces.length}
+            count={workspacesLoading || workspacesError ? undefined : workspaces.length}
             action={
               <button
                 type="button"
                 onClick={onAddWorkspace}
                 disabled={addingWorkspace}
                 aria-label="Add workspace"
-                className="control inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap text-slate-100"
+                className={`${
+                  needsFirstWorkspace ? 'control-primary' : 'control text-slate-100'
+                } inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap`}
               >
                 {addingWorkspace ? 'Adding' : 'Add'}
               </button>
@@ -220,12 +227,14 @@ export function LeftRail({
         <section aria-label="Missions" className="flex shrink-0 flex-col">
           <SectionHeader
             title="Missions"
-            count={missionsLoading ? undefined : visibleMissions.length}
+            count={missionsLoading || missionsError ? undefined : visibleMissions.length}
             action={
               <button
                 type="button"
                 onClick={onOpenNewMission}
-                className="control-primary inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap"
+                className={`${
+                  needsFirstWorkspace ? 'control text-slate-100' : 'control-primary'
+                } inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap`}
               >
                 New Mission
               </button>
@@ -273,13 +282,20 @@ export function LeftRail({
                         <span className="truncate text-xs font-medium text-slate-100" title={mission.title}>
                           {mission.title}
                         </span>
-                        {mission.status !== 'active' && (
-                          <span className="shrink-0 font-mono text-[11px] tracking-[0.04em] text-slate-400 uppercase">
+                        {mission.status === 'failed' ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-100 uppercase">
+                            <AlertIcon width={11} height={11} className="shrink-0" />
                             {MISSION_STATUS_LABELS[mission.status]}
                           </span>
+                        ) : (
+                          mission.status !== 'active' && (
+                            <span className="shrink-0 font-mono text-[11px] tracking-[0.04em] text-slate-400 uppercase">
+                              {MISSION_STATUS_LABELS[mission.status]}
+                            </span>
+                          )
                         )}
                       </div>
-                      <div className="grid w-full grid-cols-[minmax(0,1fr)_3.25rem_2.25rem] items-center gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
+                      <div className="grid w-full grid-cols-[minmax(0,1fr)_3.25rem_2.25rem] items-baseline gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
                         <span className="truncate">
                           {workspaceNameFromPath(mission.workspacePath)}
                         </span>
@@ -302,7 +318,7 @@ export function LeftRail({
         <section aria-label="Agent squad" className="shrink-0">
           <SectionHeader
             title="Agent squad"
-            count={agentsLoading ? undefined : agents.length}
+            count={agentsLoading || agentsError ? undefined : agents.length}
             action={
               <button
                 type="button"
@@ -333,29 +349,44 @@ export function LeftRail({
             </p>
           ) : (
             <ul className="border-b border-edge">
-              {agents.map((agent, index) => (
-                <li
-                  key={agent.id}
-                  className={`grid h-8 grid-cols-[4.5rem_minmax(0,1fr)_4.25rem] items-center gap-2 px-3 ${
-                    index > 0 ? 'border-t border-edge' : ''
-                  }`}
-                >
-                  <span className="whitespace-nowrap text-xs font-medium text-slate-100">
-                    {agent.name}
-                  </span>
-                  <span
-                    className="min-w-0 truncate text-right font-mono text-[11px] text-slate-400"
-                    title={agent.model ?? undefined}
+              {agents.map((agent, index) => {
+                const needsAttention = agent.status === 'error' || agent.status === 'blocked';
+                return (
+                  <li
+                    key={agent.id}
+                    className={`grid h-8 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline content-center gap-2 px-3 ${
+                      index > 0 ? 'border-t border-edge' : ''
+                    }`}
                   >
-                    {agent.model ?? ''}
-                  </span>
-                  <StatusLed
-                    state={agentLedState(agent.status)}
-                    label={AGENT_STATUS_LABELS[agent.status]}
-                    mono
-                  />
-                </li>
-              ))}
+                    <span className="whitespace-nowrap text-xs font-medium text-slate-100">
+                      {agent.name}
+                    </span>
+                    <span
+                      className="min-w-0 truncate text-right font-mono text-[11px] text-slate-400"
+                      title={agent.model ?? undefined}
+                    >
+                      {agent.model ?? ''}
+                    </span>
+                    {needsAttention ? (
+                      <span className="inline-flex items-baseline gap-1 justify-self-end whitespace-nowrap font-mono text-[11px] font-medium text-slate-100">
+                        <AlertIcon
+                          width={11}
+                          height={11}
+                          className="relative top-[1px] shrink-0"
+                        />
+                        {AGENT_STATUS_LABELS[agent.status]}
+                      </span>
+                    ) : (
+                      <StatusLed
+                        state={agentLedState(agent.status)}
+                        label={AGENT_STATUS_LABELS[agent.status]}
+                        mono
+                        className="justify-self-end"
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -367,7 +398,7 @@ export function LeftRail({
           type="button"
           onClick={onInspectEngine}
           aria-label="Jump to Local Brain engine inspector"
-          className="grid h-9 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-3 text-left transition-colors duration-100 hover:bg-chassis active:translate-y-px"
+          className="grid h-9 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-baseline content-center gap-2 px-3 text-left transition-colors duration-100 hover:bg-chassis active:translate-y-px"
         >
           <span className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
             Local Brain
@@ -375,7 +406,14 @@ export function LeftRail({
           <span className="truncate font-mono text-[11px] text-slate-300">
             {engineFooter.summary}
           </span>
-          <StatusLed state={engineFooter.state} label={engineFooter.label} mono />
+          {engineFooter.isError ? (
+            <span className="inline-flex items-baseline gap-1 whitespace-nowrap font-mono text-[11px] font-medium text-slate-100">
+              <AlertIcon width={11} height={11} className="relative top-[1px] shrink-0" />
+              {engineFooter.label}
+            </span>
+          ) : (
+            <StatusLed state={engineFooter.state} label={engineFooter.label} mono />
+          )}
         </button>
       </footer>
     </aside>
