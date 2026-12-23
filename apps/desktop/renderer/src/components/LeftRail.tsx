@@ -392,13 +392,13 @@ export function LeftRail({
         </section>
       </div>
 
-      {/* Pinned Local Brain footer row */}
+      {/* Pinned Local Brain footer row (right padding matches 6px scrollbar gutter above) */}
       <footer className="shrink-0 border-t border-edge bg-surface">
         <button
           type="button"
           onClick={onInspectEngine}
           aria-label="Jump to Local Brain engine inspector"
-          className="grid h-9 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-baseline content-center gap-2 px-3 text-left transition-colors duration-100 hover:bg-chassis active:translate-y-px"
+          className="grid h-9 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-baseline content-center gap-2 pl-3 pr-[18px] text-left transition-colors duration-100 hover:bg-chassis active:translate-y-px"
         >
           <span className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
             Local Brain
