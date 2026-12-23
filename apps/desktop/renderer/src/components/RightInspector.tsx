@@ -23,16 +23,29 @@ function capitalize(value: string): string {
 function SectionHeader({
   title,
   right,
+  alignBaseline = false,
 }: {
   title: string;
   right?: React.ReactNode;
+  alignBaseline?: boolean;
 }) {
   return (
-    <div className="grid h-8 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
-      <h2 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
-        {title}
-      </h2>
-      {right}
+    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-edge px-3">
+      {alignBaseline ? (
+        <div className="flex w-full items-baseline justify-between gap-2">
+          <h2 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
+            {title}
+          </h2>
+          {right}
+        </div>
+      ) : (
+        <>
+          <h2 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
+            {title}
+          </h2>
+          {right}
+        </>
+      )}
     </div>
   );
 }
@@ -212,13 +225,14 @@ export function RightInspector({
         <section aria-label="Live telemetry" className="shrink-0">
           <SectionHeader
             title="Telemetry"
+            alignBaseline
             right={
               telemetry ? (
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                <span className="font-mono text-[11px] leading-none text-slate-400 tabular-nums">
                   {formatClockTime(telemetry.timestamp)}
                 </span>
               ) : (
-                <span className="font-mono text-[11px] text-slate-400">Waiting</span>
+                <span className="font-mono text-[11px] leading-none text-slate-400">Waiting</span>
               )
             }
           />
@@ -308,12 +322,13 @@ export function RightInspector({
         <section aria-label="Hardware" className="shrink-0">
           <SectionHeader
             title="Hardware"
+            alignBaseline={hardwareScanning}
             right={
               hardwareScanning ? (
                 <span
                   role="status"
                   aria-live="polite"
-                  className="font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase"
+                  className="font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-300 uppercase"
                 >
                   Scanning
                 </span>
