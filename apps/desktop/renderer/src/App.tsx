@@ -10,12 +10,11 @@ import type {
 } from '@fuse/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CenterCanvas } from './components/CenterCanvas.tsx';
-import { AlertIcon, FuseMarkIcon } from './components/Icons.tsx';
+import { AlertIcon } from './components/Icons.tsx';
 import { LeftRail } from './components/LeftRail.tsx';
 import { NewMissionDialog } from './components/NewMissionDialog.tsx';
 import { RightInspector } from './components/RightInspector.tsx';
-import type { LedTone } from './components/StatusLed.tsx';
-import { TopMissionBar } from './components/TopMissionBar.tsx';
+import { type SystemStatus, TopMissionBar } from './components/TopMissionBar.tsx';
 import { formatIpcError } from './lib/format.ts';
 import {
   type FuseClient,
@@ -348,16 +347,16 @@ export function App() {
 
   if (bootError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-chassis p-6">
+      <div className="flex min-h-screen items-center justify-center bg-chassis p-4">
         <div
           role="alert"
-          className="panel-tactile w-full max-w-md space-y-3 rounded-lg border-rose-500/40 p-6"
+          className="w-full max-w-md space-y-2 rounded border border-edge bg-surface p-4"
         >
-          <div className="flex items-center gap-2 text-rose-300">
-            <AlertIcon width={18} height={18} />
-            <h1 className="text-base font-semibold text-slate-100">Fuse could not start</h1>
+          <div className="flex items-center gap-2 text-slate-100">
+            <AlertIcon width={14} height={14} className="shrink-0" />
+            <h1 className="text-sm font-semibold">Fuse could not start</h1>
           </div>
-          <p className="text-sm leading-relaxed text-slate-300">{bootError}</p>
+          <p className="text-xs leading-relaxed text-slate-300">{bootError}</p>
         </div>
       </div>
     );
@@ -365,13 +364,14 @@ export function App() {
 
   if (!client) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-chassis p-6">
-        <div className="flex items-center gap-3 text-slate-300" role="status" aria-live="polite">
-          <FuseMarkIcon className="animate-pulse text-glow" />
-          <span className="font-mono text-xs tracking-wider uppercase">
-            Initializing Fuse command center…
-          </span>
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-chassis p-4">
+        <span
+          role="status"
+          aria-live="polite"
+          className="font-mono text-[11px] tracking-[0.08em] text-slate-400 uppercase"
+        >
+          Loading
+        </span>
       </div>
     );
   }
@@ -385,23 +385,16 @@ export function App() {
   const hasPanelError = Boolean(
     workspacesError || missionsError || agentsError || hardwareError || engineError,
   );
-  const systemTone: LedTone = hardwareScanning
-    ? 'live'
-    : hasPanelError
-      ? 'warn'
+  const systemStatus: SystemStatus = hasPanelError
+    ? 'degraded'
+    : hardwareScanning
+      ? 'scanning'
       : 'ready';
-  const systemLabel = hardwareScanning
-    ? 'Scanning'
-    : hasPanelError
-      ? 'Degraded'
-      : 'Ready';
 
   return (
-    <div className="flex min-h-screen flex-col bg-chassis text-slate-200 min-[960px]:h-screen min-[960px]:overflow-hidden">
+    <div className="flex min-h-screen flex-col bg-chassis text-slate-100 min-[960px]:h-screen min-[960px]:overflow-hidden">
       <TopMissionBar
-        systemTone={systemTone}
-        systemLabel={systemLabel}
-        systemPulse={hardwareScanning}
+        systemStatus={systemStatus}
         selectedMission={selectedMission}
         updatingStage={updatingStage}
         stageError={stageError}
@@ -411,7 +404,7 @@ export function App() {
         onChangeMockPreset={client.isMock ? handleChangeMockPreset : undefined}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 min-[960px]:grid-cols-[16.5rem_minmax(0,1fr)_22rem] min-[1500px]:grid-cols-[18rem_minmax(0,1fr)_24rem] min-[2000px]:grid-cols-[20rem_minmax(0,1fr)_26rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 min-[960px]:grid-cols-[15.5rem_minmax(0,1fr)_20rem] min-[1500px]:grid-cols-[16.5rem_minmax(0,1fr)_21rem]">
         <LeftRail
           workspaces={workspaces}
           workspacesLoading={workspacesLoading}

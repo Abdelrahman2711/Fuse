@@ -9,21 +9,11 @@ export function formatBytes(bytes: number): string {
   return `${Math.round(bytes / 1024)} KB`;
 }
 
-export function formatBytesOrDash(bytes: number | null): string {
-  return bytes === null ? '—' : formatBytes(bytes);
-}
-
-export function formatPercent(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '—';
-  return `${Math.round(value)}%`;
-}
-
 export function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US').format(value);
 }
 
-export function formatContextTokens(tokens: number | null): string {
-  if (tokens === null) return '—';
+export function formatContextTokens(tokens: number): string {
   if (tokens >= 1024 && tokens % 1024 === 0) {
     return `${tokens / 1024}K (${formatNumber(tokens)})`;
   }
@@ -50,18 +40,18 @@ export function formatEventTimestamp(epochMs: number): string {
   const time = formatClockTime(epochMs);
   if (sameDay) return time;
   const day = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  return `${day} · ${time}`;
+  return `${day} ${time}`;
 }
 
 export function formatRelativeTime(epochMs: number): string {
   const diffSec = Math.max(0, Math.round((Date.now() - epochMs) / 1000));
-  if (diffSec < 60) return 'just now';
+  if (diffSec < 60) return 'now';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 60) return `${diffMin}m`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return `${diffHr}h`;
   const diffDays = Math.floor(diffHr / 24);
-  return `${diffDays}d ago`;
+  return `${diffDays}d`;
 }
 
 /**
@@ -74,13 +64,13 @@ export function formatIpcError(error: unknown): string {
       ? error.message
       : typeof error === 'string'
         ? error
-        : 'Unexpected error occurred.';
+        : 'Unexpected error.';
 
   let cleaned = raw.trim();
   const invokePrefix = /^Error invoking remote method '[^']+':\s*/i;
   cleaned = cleaned.replace(invokePrefix, '');
   cleaned = cleaned.replace(/^Error:\s*/i, '');
-  return cleaned || 'Unexpected error occurred.';
+  return cleaned || 'Unexpected error.';
 }
 
 export const STAGE_LABELS: Record<LifecycleStage, string> = {
@@ -92,10 +82,10 @@ export const STAGE_LABELS: Record<LifecycleStage, string> = {
 };
 
 export const STAGE_DESCRIPTIONS: Record<LifecycleStage, string> = {
-  plan: 'Frame the goal, constraints, and approach',
-  spec: 'Define contracts, interfaces, and acceptance checks',
-  build: 'Implement the changes in the workspace',
-  verify: 'Run tests, typechecks, and visual reviews',
+  plan: 'Frame goal, constraints, and approach',
+  spec: 'Define contracts, interfaces, and checks',
+  build: 'Implement changes in the workspace',
+  verify: 'Run tests, typechecks, and reviews',
   ship: 'Finalize, commit, and deliver',
 };
 
