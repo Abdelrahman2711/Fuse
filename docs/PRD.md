@@ -21,7 +21,7 @@ Every mission moves through five stages, in this order:
 
 ## Visual identity: Cobalt / Electric Blue
 
-The aesthetic is Mission Control × Tactile.
+The aesthetic is a precision desktop tool. The binding UI rules are in [AGENTS.md](../AGENTS.md).
 
 | Role | Value |
 | --- | --- |
@@ -30,9 +30,8 @@ The aesthetic is Mission Control × Tactile.
 | Border (crisp, 1px) | `#1E293B` |
 | Primary accent (Cobalt) | `#2563EB` |
 | Primary accent (Electric Blue) | `#3B82F6` |
-| Electric glow | `#60A5FA` |
 
-Controls have subtle tactile bevels. State is shown with status LEDs. Telemetry readouts are monospace.
+Controls feel like physical switches. State is shown with labeled status LEDs. Telemetry readouts are monospace.
 
 ## Layout: 3-zone command center
 

@@ -49,25 +49,40 @@ These values are locked. They are defined as Tailwind colors in `apps/desktop/re
 
 | Tailwind color | Value | Use |
 | --- | --- | --- |
-| `chassis` | `#0B0F17` | App background, deep slate/obsidian |
-| `surface` | `#121826` | Elevated tactical panels |
-| `edge` | `#1E293B` | 1px borders |
-| `cobalt` | `#2563EB` | Primary accent, filled controls |
-| `electric` | `#3B82F6` | Primary accent, active and focus states |
-| `glow` | `#60A5FA` | Electric glow, live readouts |
+| `chassis` | `#0B0F17` | Title bar, center canvas, recessed wells |
+| `surface` | `#121826` | Side panes, raised controls |
+| `edge` | `#1E293B` | 1px borders and hairlines |
+| `cobalt` | `#2563EB` | Primary action fill, selected switch position |
+| `electric` | `#3B82F6` | Selection marker, focus ring, LED of a running agent |
 
-## UI rules: Mission Control × Tactile
+Text uses Tailwind `slate` 100, 300, and 400. Those and the tokens above are the whole palette.
 
-- Keep the three zones: left rail (Mission & Fleet), center canvas (Command & Execution), right inspector (Telemetry & Hardware).
-- Use the token classes (`bg-surface`, `border-edge`). Do not hard-code token hex values in components.
-- Separate panels with crisp 1px `edge` borders.
-- Give controls a subtle tactile bevel and a visible pressed state.
-- Show state with status LEDs, and always pair an LED with a text label.
-- Set telemetry readouts in monospace.
-- Reserve blue for actions, active state, and live data.
-- The page draws its own 48px title bar with a drag region. The OS draws the window buttons over it, so keep content inside `env(titlebar-area-x)` and `env(titlebar-area-width)`.
-- Every control works from the keyboard and has a visible focus ring.
-- Show real data or an honest empty state. Never ship invented numbers.
+## UI rules: a precision desktop tool
+
+The standard is Linear, Raycast, Warp, or a hardware console. A screen that could be an AI-generated SaaS template is a defect.
+
+### Banned
+
+- **Color:** purple, violet, indigo, magenta, cyan, and every gradient. Blue on anything that is not a primary action, a selection, a focused control, or a running agent. That includes headings, icons, readouts, meters, and badges.
+- **Effects:** `backdrop-blur`, glows, colored shadows, neon outlines, background shapes.
+- **Icons:** emoji, sparkles, robots, rockets, wands, icons inside a tile or circle, and icons that only repeat the label next to them.
+- **Layout:** floating cards, cards inside cards, bento grids, vanity metric tiles, radii above 8px, padding above 16px.
+- **Copy:** marketing words, encouragement, chatbot phrasing, exclamation marks, and text that explains the interface.
+- **Motion:** `animate-pulse`, `animate-bounce`, `animate-spin`, skeleton shimmer, page transitions, and any transition over 150ms.
+
+### Required
+
+- **Panes:** three full-height panes divided by 1px `edge` hairlines: left rail (Mission & Fleet), center canvas (Command & Execution), right inspector (Telemetry & Hardware). Sections inside a pane stack and are divided by hairlines. Lists and readouts are rows.
+- **Depth:** hairlines, an inner top highlight of `inset 0 1px 0 rgba(255,255,255,0.04)`, and steps between surfaces. Nothing else.
+- **Density:** 4px and 8px grid. Radii are 4px to 6px, 8px at most for a dialog.
+- **Controls:** they feel like physical switches, with distinct hover, pressed, active, and disabled states. Every control works from the keyboard and has a visible focus ring.
+- **Type:** sans-serif for labels and prose. Monospace with `tabular-nums` for every number, unit, path, branch, timestamp, version, and model ID, so nothing shifts when a value updates.
+- **Status:** an LED always has a text label. Solid means on, a hollow ring means off, and blue means an agent is running. Only a running agent's LED may animate, and quietly.
+- **Errors:** an alert icon, a plain statement of what failed, and a way to retry. No separate error color.
+- **Copy:** short, literal, and operational, such as `NO ACTIVE MISSION`, `HARDWARE IDLE`, or `READY`.
+- **Data:** show real data or an honest empty state. Never ship invented numbers.
+- **Tokens:** use the token classes (`bg-surface`, `border-edge`). Do not hard-code token hex values in components.
+- **Title bar:** the page draws its own 48px title bar with a drag region. The OS draws the window buttons over it, so keep content inside `env(titlebar-area-x)` and `env(titlebar-area-width)`.
 
 ## Code conventions
 
