@@ -4,7 +4,7 @@ Fuse is an Electron desktop command center for AI coding agents. The product blu
 
 ## Stack
 
-npm workspaces, Electron with electron-vite, TypeScript (strict), React, Vite, Tailwind CSS v4. SQLite is planned for local persistence. Use npm, not pnpm or yarn. Node 22.18 or later is required.
+npm workspaces, Electron with electron-vite, TypeScript (strict), React, Vite, Tailwind CSS v4. SQLite (`node:sqlite`) for local persistence. Use npm, not pnpm or yarn. Node 22.18 or later is required.
 
 ## Commands
 
@@ -65,6 +65,7 @@ These values are locked. They are defined as Tailwind colors in `apps/desktop/re
 - Show state with status LEDs, and always pair an LED with a text label.
 - Set telemetry readouts in monospace.
 - Reserve blue for actions, active state, and live data.
+- The page draws its own 48px title bar with a drag region. The OS draws the window buttons over it, so keep content inside `env(titlebar-area-x)` and `env(titlebar-area-width)`.
 - Every control works from the keyboard and has a visible focus ring.
 - Show real data or an honest empty state. Never ship invented numbers.
 

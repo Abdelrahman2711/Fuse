@@ -87,6 +87,6 @@ Milestone 1 sets the RAM headroom thresholds, model tiers, and context caps from
 | Desktop shell | Electron, built with electron-vite |
 | Language | TypeScript, strict |
 | Renderer | React, Vite, Tailwind CSS |
-| Local persistence | SQLite through `better-sqlite3`, or Node's built-in `node:sqlite` if native build tools are missing |
+| Local persistence | SQLite through Node's built-in `node:sqlite` |
 
-SQLite is not installed yet. It is added with the first feature that stores data.
+`node:sqlite` replaces `better-sqlite3`: Electron ships it, so no worktree or user machine needs native build tools, and the same store runs in plain Node tests.

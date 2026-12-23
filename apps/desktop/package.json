@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "typecheck": "tsc && tsc -p renderer"
+    "typecheck": "tsc && tsc -p renderer",
+    "test": "node --test"
   },
   "devDependencies": {
     "@fuse/agent-core": "0.0.0",

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { scanHardware } from './index.ts';
+import { scanHardware } from './hardware.ts';
 
 test('scanHardware reports this machine', async () => {
   const { cpu, ram } = await scanHardware();

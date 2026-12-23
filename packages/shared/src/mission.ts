@@ -34,3 +34,45 @@ export interface AgentNode {
   /** The agent that delegated to this one, or null for a top-level agent. */
   parentId: string | null;
 }
+
+export interface Workspace {
+  /** Absolute path. Also the workspace's identity. */
+  path: string;
+  /** Folder name, for display. */
+  name: string;
+}
+
+interface MissionEventBase {
+  id: number;
+  missionId: string;
+  /** Epoch milliseconds. */
+  createdAt: number;
+}
+
+export type MissionEvent = MissionEventBase &
+  (
+    | { kind: 'created' }
+    | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
+    | { kind: 'message'; text: string }
+  );
+
+export const MISSION_TITLE_MAX_LENGTH = 200;
+export const MISSION_MESSAGE_MAX_LENGTH = 20_000;
+
+export interface CreateMissionInput {
+  /** 1 to `MISSION_TITLE_MAX_LENGTH` characters after trimming. */
+  title: string;
+  /** Must be the path of a known `Workspace`. */
+  workspacePath: string;
+}
+
+export interface UpdateMissionStageInput {
+  missionId: string;
+  stage: LifecycleStage;
+}
+
+export interface PostMissionMessageInput {
+  missionId: string;
+  /** 1 to `MISSION_MESSAGE_MAX_LENGTH` characters after trimming. */
+  text: string;
+}

@@ -3,6 +3,7 @@ export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'apple' | 'unknown';
 export interface GpuProfile {
   name: string;
   vendor: GpuVendor;
+  driverVersion: string | null;
   /** Dedicated VRAM. Null when the GPU has none or the probe could not read it. */
   vramBytes: number | null;
   /** System memory the GPU can borrow (integrated GPUs, Apple unified memory). */
