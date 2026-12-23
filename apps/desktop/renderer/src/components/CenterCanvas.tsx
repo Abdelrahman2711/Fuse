@@ -165,45 +165,66 @@ export function CenterCanvas({
   onQuickLaunchMission,
   onSelectMission,
 }: CenterCanvasProps) {
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const [draftsByMission, setDraftsByMission] = useState<Record<string, string>>({});
+  const [sendingByMission, setSendingByMission] = useState<Record<string, boolean>>({});
+  const [sendErrorByMission, setSendErrorByMission] = useState<Record<string, string | null>>({});
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
-  const shouldScrollRef = useRef(false);
+  const lastScrolledKeyRef = useRef<string | null>(null);
 
-  // Clear stale composer error when switching missions.
-  useEffect(() => {
-    setSendError(null);
-  }, [mission?.id]);
+  const draft = mission ? (draftsByMission[mission.id] ?? '') : '';
+  const sending = mission ? Boolean(sendingByMission[mission.id]) : false;
+  const sendError = mission ? (sendErrorByMission[mission.id] ?? null) : null;
 
-  // Scroll smoothly to bottom only after the user posts a new message.
+  // Scroll to the newest item when a mission opens, its stage changes, or a note is added.
   useEffect(() => {
-    if (shouldScrollRef.current && timelineEndRef.current) {
-      shouldScrollRef.current = false;
+    if (!mission) {
+      lastScrolledKeyRef.current = null;
+      return;
+    }
+    if (eventsLoading || events.length === 0) return;
+
+    const latestEvent = events[events.length - 1];
+    if (!latestEvent) return;
+    const latestKey = `${mission.id}:${latestEvent.id}`;
+    if (latestKey !== lastScrolledKeyRef.current && timelineEndRef.current) {
+      lastScrolledKeyRef.current = latestKey;
       timelineEndRef.current.scrollIntoView({ behavior: 'auto', block: 'end' });
     }
-  }, [events.length]);
+  }, [mission, events, eventsLoading]);
 
   async function submitMessage() {
-    if (!mission || sending) return;
-    const trimmed = draft.trim();
+    if (!mission) return;
+    const targetMissionId = mission.id;
+    if (sendingByMission[targetMissionId]) return;
+
+    const rawDraft = draftsByMission[targetMissionId] ?? '';
+    const trimmed = rawDraft.trim();
     if (!trimmed) return;
     if (trimmed.length > MISSION_MESSAGE_MAX_LENGTH) {
-      setSendError(`Message cannot exceed ${MISSION_MESSAGE_MAX_LENGTH.toLocaleString()} characters.`);
+      setSendErrorByMission((prev) => ({
+        ...prev,
+        [targetMissionId]: `Message cannot exceed ${MISSION_MESSAGE_MAX_LENGTH.toLocaleString()} characters.`,
+      }));
       return;
     }
 
-    setSending(true);
-    setSendError(null);
+    setSendingByMission((prev) => ({ ...prev, [targetMissionId]: true }));
+    setSendErrorByMission((prev) => ({ ...prev, [targetMissionId]: null }));
     try {
-      shouldScrollRef.current = true;
-      await onSendMessage(mission.id, trimmed);
-      setDraft('');
+      await onSendMessage(targetMissionId, trimmed);
+      setDraftsByMission((prev) => {
+        if ((prev[targetMissionId] ?? '').trim() !== trimmed) return prev;
+        const next = { ...prev };
+        delete next[targetMissionId];
+        return next;
+      });
     } catch (reason: unknown) {
-      shouldScrollRef.current = false;
-      setSendError(formatIpcError(reason));
+      setSendErrorByMission((prev) => ({
+        ...prev,
+        [targetMissionId]: formatIpcError(reason),
+      }));
     } finally {
-      setSending(false);
+      setSendingByMission((prev) => ({ ...prev, [targetMissionId]: false }));
     }
   }
 
@@ -455,8 +476,13 @@ export function CenterCanvas({
               disabled={mission === null || sending}
               onKeyDown={handleComposerKeyDown}
               onChange={(event) => {
-                setDraft(event.target.value);
-                if (sendError) setSendError(null);
+                if (!mission) return;
+                const missionId = mission.id;
+                const nextValue = event.target.value;
+                setDraftsByMission((prev) => ({ ...prev, [missionId]: nextValue }));
+                if (sendErrorByMission[missionId]) {
+                  setSendErrorByMission((prev) => ({ ...prev, [missionId]: null }));
+                }
               }}
               placeholder={
                 mission === null

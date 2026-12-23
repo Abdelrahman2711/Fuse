@@ -88,11 +88,6 @@ function GpuCard({ gpu }: { gpu: GpuProfile }) {
       <div className="space-y-1 pt-0.5">
         <CapabilityChip label="Vulkan" value={gpu.vulkanSupported} />
         <CapabilityChip label="shaderBufferInt64Atomics" value={gpu.shaderBufferInt64Atomics} />
-        {(gpu.vulkanSupported === null || gpu.shaderBufferInt64Atomics === null) && (
-          <p className="text-[10px] leading-snug text-slate-400">
-            Unknown capabilities are treated as unsupported during engine routing.
-          </p>
-        )}
       </div>
     </article>
   );

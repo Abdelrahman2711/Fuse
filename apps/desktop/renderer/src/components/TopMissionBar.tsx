@@ -142,7 +142,7 @@ export function TopMissionBar({
 
         {/* Right: Preview indicator (DEV mock only) or spacer */}
         <div className="app-no-drag flex shrink-0 items-center gap-2">
-          {import.meta.env.DEV && isMock && onChangeMockPreset ? (
+          {import.meta.env.DEV && isMock && onChangeMockPreset && (
             <div className="flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-950/40 px-2 py-1">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
               <span className="text-[11px] font-semibold tracking-wide text-amber-200">
@@ -162,10 +162,6 @@ export function TopMissionBar({
                 <option value="cpu-only">CPU only · None</option>
               </select>
             </div>
-          ) : (
-            <span className="hidden font-mono text-[11px] text-slate-400 lg:inline">
-              Milestone 1
-            </span>
           )}
         </div>
       </div>

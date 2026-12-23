@@ -44,6 +44,8 @@ export function App() {
   const [eventsLoading, setEventsLoading] = useState(false);
   const [eventsError, setEventsError] = useState<string | null>(null);
   const eventsRequestRef = useRef(0);
+  const selectedMissionIdRef = useRef<string | null>(selectedMissionId);
+  selectedMissionIdRef.current = selectedMissionId;
 
   const [updatingStage, setUpdatingStage] = useState(false);
   const [stageError, setStageError] = useState<string | null>(null);
@@ -161,21 +163,35 @@ export function App() {
   );
 
   const loadMissionEvents = useCallback(
-    async (activeClient: FuseClient, missionId: string) => {
+    async (activeClient: FuseClient, missionId: string, showLoading = true) => {
       const requestId = ++eventsRequestRef.current;
-      setEventsLoading(true);
-      setEventsError(null);
+      if (showLoading) {
+        setEvents([]);
+        setEventsLoading(true);
+        setEventsError(null);
+      }
       try {
         const list = await activeClient.api.listMissionEvents(missionId);
-        if (eventsRequestRef.current === requestId) {
+        if (
+          eventsRequestRef.current === requestId &&
+          selectedMissionIdRef.current === missionId
+        ) {
           setEvents(list);
+          setEventsError(null);
         }
       } catch (reason: unknown) {
-        if (eventsRequestRef.current === requestId) {
+        if (
+          eventsRequestRef.current === requestId &&
+          selectedMissionIdRef.current === missionId
+        ) {
           setEventsError(formatIpcError(reason));
         }
       } finally {
-        if (eventsRequestRef.current === requestId) {
+        if (
+          showLoading &&
+          eventsRequestRef.current === requestId &&
+          selectedMissionIdRef.current === missionId
+        ) {
           setEventsLoading(false);
         }
       }
@@ -253,14 +269,15 @@ export function App() {
   const handleChangeStage = useCallback(
     async (stage: LifecycleStage) => {
       if (!client || !selectedMissionId || updatingStage) return;
-      const current = missions.find((m) => m.id === selectedMissionId);
+      const targetMissionId = selectedMissionId;
+      const current = missions.find((m) => m.id === targetMissionId);
       if (!current || current.stage === stage) return;
 
       setUpdatingStage(true);
       setStageError(null);
       try {
         const updated = await client.api.updateMissionStage({
-          missionId: selectedMissionId,
+          missionId: targetMissionId,
           stage,
         });
         setMissions((prev) =>
@@ -268,9 +285,13 @@ export function App() {
             .map((m) => (m.id === updated.id ? updated : m))
             .sort((a, b) => b.updatedAt - a.updatedAt),
         );
-        await loadMissionEvents(client, updated.id);
+        if (selectedMissionIdRef.current === updated.id) {
+          await loadMissionEvents(client, updated.id, false);
+        }
       } catch (reason: unknown) {
-        setStageError(formatIpcError(reason));
+        if (selectedMissionIdRef.current === targetMissionId) {
+          setStageError(formatIpcError(reason));
+        }
       } finally {
         setUpdatingStage(false);
       }
@@ -282,7 +303,11 @@ export function App() {
     async (missionId: string, text: string) => {
       if (!client) return;
       const createdEvent = await client.api.postMissionMessage({ missionId, text });
-      setEvents((prev) => [...prev, createdEvent]);
+      if (selectedMissionIdRef.current === missionId) {
+        setEvents((prev) =>
+          prev.some((ev) => ev.id === createdEvent.id) ? prev : [...prev, createdEvent],
+        );
+      }
       setMissions((prev) =>
         prev
           .map((m) =>

@@ -53,20 +53,6 @@ export function formatEventTimestamp(epochMs: number): string {
   return `${day} · ${time}`;
 }
 
-export function formatShortTimestamp(epochMs: number): string {
-  const date = new Date(epochMs);
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-
-  if (sameDay) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  }
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
-
 export function formatRelativeTime(epochMs: number): string {
   const diffSec = Math.max(0, Math.round((Date.now() - epochMs) / 1000));
   if (diffSec < 60) return 'just now';
