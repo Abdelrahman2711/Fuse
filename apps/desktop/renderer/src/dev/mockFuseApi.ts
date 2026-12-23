@@ -117,7 +117,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
       recommendation: {
         runtime: 'magnitude',
         reason:
-          'NVIDIA GeForce RTX 4070 reports Vulkan and shaderBufferInt64Atomics support, unlocking fast sparse-MoE streaming with Magnitude CLI.',
+          'NVIDIA GeForce RTX 4070 reports Vulkan and shaderBufferInt64Atomics support. Magnitude CLI is selected for sparse-MoE streaming.',
         tier: 'large',
         modelId: 'magnitude-coder-moe-30b-q4',
         modelSizeBytes: Math.round(17.5 * GiB),
@@ -138,7 +138,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
       recommendation: {
         runtime: 'ollama',
         reason:
-          'No Vulkan GPU detected and free RAM headroom is below the minimum threshold, so no local model fits safely in memory.',
+          'No Vulkan GPU detected and free RAM is below threshold. No local model fits safely.',
         tier: null,
         modelId: null,
         modelSizeBytes: null,
@@ -169,7 +169,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
     recommendation: {
       runtime: 'ollama',
       reason:
-        'Intel Iris Xe lacks shaderBufferInt64Atomics, so Fuse routes to Ollama (llama.cpp) with a safe context cap.',
+        'Intel Iris Xe lacks shaderBufferInt64Atomics. Routed to Ollama (llama.cpp) with a safe context cap.',
       tier: 'small',
       modelId: 'qwen2.5-coder:7b',
       modelSizeBytes: Math.round(4.7 * GiB),
@@ -237,7 +237,7 @@ export function createMockFuseApi(): FuseIpcApi {
           id: 3,
           missionId: 'm-1',
           kind: 'message',
-          text: 'Lock Cobalt / Electric Blue tokens and keep each of the 3 zones independently scrollable from 1180x720 to 2560x1440.',
+          text: 'Lock Cobalt / Electric Blue tokens and keep all 3 panes independently scrollable from 1180x720 to 2560x1440.',
           createdAt: now - 1000 * 60 * 40,
         },
         {
@@ -252,7 +252,7 @@ export function createMockFuseApi(): FuseIpcApi {
           id: 5,
           missionId: 'm-1',
           kind: 'message',
-          text: 'Verify Intel Iris Xe (Ollama) and NVIDIA RTX (Magnitude) states in preview mode.',
+          text: 'Check Intel Iris Xe (Ollama) and NVIDIA RTX (Magnitude) states with mock presets.',
           createdAt: now - 1000 * 60 * 4,
         },
       ],
@@ -338,14 +338,14 @@ export function createMockFuseApi(): FuseIpcApi {
     async createMission(input) {
       await delay(140);
       const title = input.title.trim();
-      if (!title) throw new Error('The mission title cannot be empty.');
+      if (!title) throw new Error('Mission title cannot be empty.');
       if (title.length > MISSION_TITLE_MAX_LENGTH) {
         throw new Error(
-          `The mission title cannot be longer than ${MISSION_TITLE_MAX_LENGTH} characters.`,
+          `Mission title exceeds ${MISSION_TITLE_MAX_LENGTH} characters.`,
         );
       }
       const ws = workspaces.find((item) => item.path === input.workspacePath);
-      if (!ws) throw new Error('Select a valid workspace first.');
+      if (!ws) throw new Error('Select a valid workspace.');
 
       const timestamp = Date.now();
       const mission: MissionSession = {
@@ -406,10 +406,10 @@ export function createMockFuseApi(): FuseIpcApi {
     async postMissionMessage(input) {
       await delay(120);
       const text = input.text.trim();
-      if (!text) throw new Error('The message cannot be empty.');
+      if (!text) throw new Error('Message cannot be empty.');
       if (text.length > MISSION_MESSAGE_MAX_LENGTH) {
         throw new Error(
-          `The message cannot be longer than ${MISSION_MESSAGE_MAX_LENGTH} characters.`,
+          `Message exceeds ${MISSION_MESSAGE_MAX_LENGTH} characters.`,
         );
       }
       const target = missions.find((m) => m.id === input.missionId);

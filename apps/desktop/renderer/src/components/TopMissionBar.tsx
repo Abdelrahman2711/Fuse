@@ -1,13 +1,13 @@
 import { LIFECYCLE_STAGES, type LifecycleStage, type MissionSession } from '@fuse/shared';
 import { STAGE_DESCRIPTIONS, STAGE_LABELS } from '../lib/format.ts';
 import type { MockHardwarePreset } from '../lib/fuseClient.ts';
-import { CheckIcon, FuseMarkIcon } from './Icons.tsx';
-import { type LedTone, StatusLed } from './StatusLed.tsx';
+import { AlertIcon, FuseMarkIcon } from './Icons.tsx';
+import { StatusLed } from './StatusLed.tsx';
+
+export type SystemStatus = 'ready' | 'scanning' | 'degraded';
 
 interface TopMissionBarProps {
-  systemTone: LedTone;
-  systemLabel: string;
-  systemPulse?: boolean;
+  systemStatus: SystemStatus;
   selectedMission: MissionSession | null;
   updatingStage: boolean;
   stageError: string | null;
@@ -18,9 +18,7 @@ interface TopMissionBarProps {
 }
 
 export function TopMissionBar({
-  systemTone,
-  systemLabel,
-  systemPulse = false,
+  systemStatus,
   selectedMission,
   updatingStage,
   stageError,
@@ -46,27 +44,34 @@ export function TopMissionBar({
           width: 'env(titlebar-area-width, 100%)',
         }}
       >
-        {/* Left: Wordmark + System LED */}
-        <div className="flex shrink-0 items-center gap-3">
-          <div className="flex items-center gap-2 text-slate-100">
-            <FuseMarkIcon className="text-glow" />
-            <span className="text-sm font-semibold tracking-[0.14em]">FUSE</span>
+        {/* Left: neutral mark, wordmark, system state */}
+        <div className="flex shrink-0 items-baseline gap-3 text-slate-100">
+          <div className="inline-flex items-baseline gap-2">
+            <FuseMarkIcon className="self-center" />
+            <span className="text-sm leading-none font-semibold tracking-[0.14em]">FUSE</span>
           </div>
-          <span aria-hidden="true" className="h-4 w-px bg-edge" />
-          <StatusLed
-            tone={systemTone}
-            label={systemLabel}
-            pulse={systemPulse}
-            mono
-          />
+          <span aria-hidden="true" className="h-4 w-px self-center bg-edge" />
+          {systemStatus === 'degraded' ? (
+            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-100 uppercase">
+              <AlertIcon width={12} height={12} className="relative top-[1.5px] shrink-0" />
+              Degraded
+            </span>
+          ) : (
+            <StatusLed
+              state="on"
+              label={systemStatus === 'scanning' ? 'Scanning' : 'Ready'}
+              mono
+              uppercase
+            />
+          )}
         </div>
 
-        {/* Center: 5-stage lifecycle stepper */}
+        {/* Center: joined 5-position lifecycle segmented switch */}
         <nav
           aria-label="Mission lifecycle stage"
-          className="app-no-drag flex min-w-0 items-center gap-2 max-[959px]:order-3 max-[959px]:w-full max-[959px]:overflow-x-auto max-[959px]:justify-start"
+          className="app-no-drag flex min-w-0 items-center gap-3 max-[959px]:order-3 max-[959px]:w-full max-[959px]:justify-start max-[959px]:overflow-x-auto max-[959px]:py-0.5"
         >
-          <ol className="flex items-center gap-1 rounded-md border border-edge bg-surface p-0.5 shadow-inner">
+          <ol className="flex shrink-0 items-stretch rounded border border-edge bg-chassis">
             {LIFECYCLE_STAGES.map((stage, index) => {
               const isCurrent = selectedMission?.stage === stage;
               const isCompleted = activeStageIndex > index;
@@ -74,19 +79,20 @@ export function TopMissionBar({
                 selectedMission === null
                   ? 'Select a mission to change its lifecycle stage.'
                   : updatingStage
-                    ? 'Updating lifecycle stage…'
+                    ? 'Updating lifecycle stage.'
                     : undefined;
+              const radiusClass =
+                index === 0
+                  ? 'rounded-l-[3px]'
+                  : index === LIFECYCLE_STAGES.length - 1
+                    ? 'rounded-r-[3px]'
+                    : '';
 
               return (
-                <li key={stage} className="flex items-center">
-                  {index > 0 && (
-                    <span
-                      aria-hidden="true"
-                      className={`mx-0.5 h-px w-2.5 ${
-                        activeStageIndex >= index ? 'bg-electric' : 'bg-edge'
-                      }`}
-                    />
-                  )}
+                <li
+                  key={stage}
+                  className={index > 0 ? 'flex border-l border-edge' : 'flex'}
+                >
                   <button
                     type="button"
                     disabled={stepperDisabled}
@@ -96,66 +102,62 @@ export function TopMissionBar({
                     }`}
                     title={disabledReason ?? `${STAGE_LABELS[stage]} — ${STAGE_DESCRIPTIONS[stage]}`}
                     onClick={() => onChangeStage(stage)}
-                    className={`flex h-7 items-center gap-1.5 rounded px-2.5 text-xs font-medium tracking-wide transition-colors ${
+                    className={`flex h-7 items-center justify-center px-2.5 whitespace-nowrap transition-colors duration-100 focus-visible:relative focus-visible:z-10 ${radiusClass} ${
                       isCurrent
-                        ? 'keycap-active border font-semibold'
+                        ? 'switch-key-active font-semibold'
                         : isCompleted
-                          ? 'border border-edge bg-chassis text-glow hover:border-electric/60'
-                          : 'border border-transparent text-slate-300 hover:border-edge hover:bg-chassis hover:text-slate-100'
-                    } ${stepperDisabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer active:translate-y-px'}`}
+                          ? 'bg-chassis font-medium text-slate-100 hover:bg-surface'
+                          : 'bg-chassis font-medium text-slate-400 hover:bg-surface hover:text-slate-100'
+                    } ${
+                      stepperDisabled
+                        ? 'cursor-not-allowed opacity-45'
+                        : 'cursor-pointer active:translate-y-px'
+                    }`}
                   >
-                    {isCompleted ? (
-                      <CheckIcon width={12} height={12} className="text-glow" />
-                    ) : (
+                    <span className="inline-flex items-baseline gap-1.5">
                       <span
                         aria-hidden="true"
-                        className={`font-mono text-[10px] ${
-                          isCurrent ? 'text-white' : 'text-slate-400'
+                        className={`font-mono text-[11px] leading-none tabular-nums ${
+                          isCurrent ? 'text-slate-100' : 'text-slate-400'
                         }`}
                       >
                         {index + 1}
                       </span>
-                    )}
-                    <span>{STAGE_LABELS[stage]}</span>
+                      <span className="text-xs leading-none">{STAGE_LABELS[stage]}</span>
+                    </span>
                   </button>
                 </li>
               );
             })}
           </ol>
 
-          {selectedMission === null && (
-            <span className="hidden whitespace-nowrap text-[11px] text-slate-400 min-[1140px]:inline">
-              <span className="min-[1360px]:hidden">Select a mission</span>
-              <span className="hidden min-[1360px]:inline">Select a mission to change stage</span>
-            </span>
-          )}
           {stageError && (
             <span
               role="alert"
-              className="max-w-[14rem] truncate text-[11px] font-medium text-rose-300"
+              className="inline-flex max-w-[14rem] items-center gap-1 truncate text-[11px] font-medium text-slate-100"
               title={stageError}
             >
-              {stageError}
+              <AlertIcon width={12} height={12} className="shrink-0" />
+              <span className="truncate">{stageError}</span>
             </span>
           )}
         </nav>
 
-        {/* Right: Preview indicator (DEV mock only) or spacer */}
-        <div className="app-no-drag flex shrink-0 items-center gap-2">
+        {/* Right: dev mock preset switcher (DEV only) or empty spacer */}
+        <div className="app-no-drag flex shrink-0 items-center justify-end gap-2">
           {import.meta.env.DEV && isMock && onChangeMockPreset && (
-            <div className="flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-950/40 px-2 py-1">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-              <span className="text-[11px] font-semibold tracking-wide text-amber-200">
-                Preview data
-              </span>
-              <label className="sr-only" htmlFor="mock-preset-select">
-                Mock hardware profile
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="mock-preset-select"
+                className="font-mono text-[11px] tracking-[0.04em] text-slate-400 uppercase"
+              >
+                Mock
               </label>
               <select
                 id="mock-preset-select"
                 value={mockPreset}
                 onChange={(e) => onChangeMockPreset(e.target.value as MockHardwarePreset)}
-                className="rounded border border-edge bg-chassis px-1.5 py-0.5 font-mono text-[11px] text-slate-200"
+                className="h-7 cursor-pointer rounded border border-edge bg-surface px-2 font-mono text-[11px] text-slate-100"
               >
                 <option value="intel-iris-xe">Iris Xe · Ollama</option>
                 <option value="nvidia-rtx">RTX 4070 · Magnitude</option>

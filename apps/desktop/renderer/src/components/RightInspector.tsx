@@ -9,127 +9,155 @@ import { type RefObject } from 'react';
 import {
   RUNTIME_LABELS,
   formatBytes,
-  formatBytesOrDash,
   formatClockTime,
   formatContextTokens,
   formatNumber,
-  formatPercent,
 } from '../lib/format.ts';
-import { AlertIcon, CpuIcon, GpuIcon, RefreshIcon } from './Icons.tsx';
-import { type LedTone, StatusLed } from './StatusLed.tsx';
+import { AlertIcon, RefreshIcon } from './Icons.tsx';
+import { type LedState, StatusLed } from './StatusLed.tsx';
 
-function CapabilityChip({
-  label,
-  value,
+function capitalize(value: string): string {
+  return value.length === 0 ? value : `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
+function SectionHeader({
+  title,
+  right,
 }: {
-  label: string;
-  value: boolean | null;
+  title: string;
+  right?: React.ReactNode;
 }) {
-  const tone: LedTone = value === true ? 'ready' : value === false ? 'warn' : 'offline';
-  const statusLabel = value === true ? 'Supported' : value === false ? 'Unsupported' : 'Unknown';
-
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded border border-edge bg-chassis px-2 py-1.5">
-      <span className="font-mono text-[10px] leading-none text-slate-300">
-        {label}
-      </span>
-      <StatusLed tone={tone} label={statusLabel} mono />
+    <div className="grid h-8 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
+      <h2 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
+        {title}
+      </h2>
+      {right}
     </div>
   );
 }
 
-function GpuCard({ gpu }: { gpu: GpuProfile }) {
-  const memoryMissing = gpu.vramBytes === null && gpu.sharedMemoryBytes === null;
-
-  return (
-    <article className="panel-recessed space-y-2 rounded-md p-2.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-1.5">
-          <GpuIcon width={14} height={14} className="mt-0.5 shrink-0 text-glow" />
-          <h4 className="break-words text-xs font-semibold leading-snug text-slate-100">
-            {gpu.name}
-          </h4>
-        </div>
-        <span className="shrink-0 rounded border border-edge bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-300">
-          {gpu.vendor}
-        </span>
-      </div>
-
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px]">
-        <div>
-          <dt className="text-[10px] text-slate-400">Driver</dt>
-          <dd className="truncate text-slate-200">{gpu.driverVersion ?? 'Not reported'}</dd>
-        </div>
-        <div>
-          <dt className="text-[10px] text-slate-400">
-            {gpu.vramBytes !== null ? 'Dedicated VRAM' : 'Shared memory'}
-          </dt>
-          <dd className="text-slate-200 tabular-nums">
-            {gpu.vramBytes !== null
-              ? formatBytes(gpu.vramBytes)
-              : gpu.sharedMemoryBytes !== null
-                ? formatBytes(gpu.sharedMemoryBytes)
-                : 'Not measured'}
-          </dd>
-        </div>
-        {gpu.vramBytes !== null && gpu.sharedMemoryBytes !== null && (
-          <div className="col-span-2 flex items-center justify-between text-[10px]">
-            <dt className="text-slate-400">Shared memory</dt>
-            <dd className="text-slate-300 tabular-nums">{formatBytes(gpu.sharedMemoryBytes)}</dd>
-          </div>
-        )}
-        {memoryMissing && (
-          <div className="col-span-2 text-[10px] text-slate-400">
-            VRAM and shared memory were not reported by the probe.
-          </div>
-        )}
-      </dl>
-
-      <div className="space-y-1 pt-0.5">
-        <CapabilityChip label="Vulkan" value={gpu.vulkanSupported} />
-        <CapabilityChip label="shaderBufferInt64Atomics" value={gpu.shaderBufferInt64Atomics} />
-      </div>
-    </article>
-  );
-}
-
-function TelemetryTile({
+function ReadoutRow({
   label,
   value,
-  subtext,
+  unit,
   percent,
+  tone = 'static',
   unavailable = false,
+  wrapValue = false,
 }: {
   label: string;
   value: string;
-  subtext?: string;
+  unit?: string;
   percent?: number | null;
+  tone?: 'live' | 'static';
   unavailable?: boolean;
+  wrapValue?: boolean;
 }) {
+  const showMeter = !unavailable && percent !== undefined && percent !== null;
+  const clamped = showMeter ? Math.max(0, Math.min(100, percent)) : 0;
+  const valueClass =
+    tone === 'live'
+      ? 'font-mono text-xs leading-4 font-medium text-slate-100 tabular-nums'
+      : 'font-mono text-xs leading-4 font-normal text-slate-300 tabular-nums';
+
   return (
-    <div className="panel-recessed flex flex-col justify-between gap-1 rounded-md p-2.5">
-      <div className="flex items-center justify-between gap-1">
-        <span className="text-[10px] font-semibold tracking-[0.07em] text-slate-400 uppercase">
-          {label}
-        </span>
+    <div
+      className={`relative grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 px-3 ${
+        wrapValue ? 'min-h-7 py-[4px] leading-4' : 'h-7 content-center leading-none'
+      } ${showMeter ? '' : 'border-b border-edge'}`}
+    >
+      <span className="shrink-0 text-xs leading-4 text-slate-400">{label}</span>
+      <div className="min-w-0 text-right leading-4">
+        {unavailable ? (
+          <span className="text-[11px] leading-4 text-slate-400">Not measured</span>
+        ) : (
+          <span className={`${valueClass} ${wrapValue ? 'break-words' : 'whitespace-nowrap'}`}>
+            {value}
+            {unit !== undefined && (
+              <span className="ml-1 font-mono text-[11px] leading-4 font-normal text-slate-400 tabular-nums">
+                {unit}
+              </span>
+            )}
+          </span>
+        )}
       </div>
-      <div className="font-mono text-base font-semibold leading-tight tabular-nums">
-        <span className={unavailable ? 'text-slate-400' : 'text-glow'}>{value}</span>
-      </div>
-      {percent !== undefined && percent !== null && (
+      {showMeter && (
         <div
           aria-hidden="true"
-          className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-surface"
+          className="pointer-events-none absolute right-3 bottom-0 left-3 h-[2px] bg-edge"
         >
           <div
-            className="h-full rounded-full bg-electric transition-[width] duration-300"
-            style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
+            className="h-full bg-slate-300 transition-[width] duration-100"
+            style={{ width: `${clamped}%` }}
           />
         </div>
       )}
-      <span className="truncate font-mono text-[10px] text-slate-400 tabular-nums">
-        {unavailable ? 'Not measured' : (subtext ?? '\u00A0')}
+    </div>
+  );
+}
+
+function CapabilityRow({
+  label,
+  value,
+  monoLabel = false,
+}: {
+  label: string;
+  value: boolean | null;
+  monoLabel?: boolean;
+}) {
+  const statusText = value === true ? 'Supported' : value === false ? 'Unsupported' : 'Unknown';
+
+  return (
+    <div className="grid h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline content-center gap-x-3 border-b border-edge px-3 leading-none">
+      <span
+        className={`min-w-0 truncate leading-4 text-slate-400 ${
+          monoLabel ? 'font-mono text-[11px]' : 'text-xs'
+        }`}
+        title={label}
+      >
+        {label}
       </span>
+      <span
+        className={`text-right font-mono text-xs leading-4 font-normal whitespace-nowrap ${
+          value === true ? 'text-slate-300' : 'text-slate-400'
+        }`}
+      >
+        {statusText}
+      </span>
+    </div>
+  );
+}
+
+function GpuRows({ gpu, index }: { gpu: GpuProfile; index: number }) {
+  return (
+    <div>
+      <div className="grid h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
+        <span className="font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase">
+          GPU {index + 1}
+        </span>
+        <span className="font-mono text-[11px] text-slate-400 uppercase">{gpu.vendor}</span>
+      </div>
+      <ReadoutRow label="Model" value={gpu.name} wrapValue />
+      <ReadoutRow label="Driver" value={gpu.driverVersion ?? 'Not reported'} wrapValue />
+      <ReadoutRow
+        label="Dedicated VRAM"
+        value={gpu.vramBytes !== null ? formatBytes(gpu.vramBytes) : ''}
+        unavailable={gpu.vramBytes === null}
+      />
+      {(gpu.sharedMemoryBytes !== null || gpu.vramBytes === null) && (
+        <ReadoutRow
+          label="Shared memory"
+          value={gpu.sharedMemoryBytes !== null ? formatBytes(gpu.sharedMemoryBytes) : ''}
+          unavailable={gpu.sharedMemoryBytes === null}
+        />
+      )}
+      <CapabilityRow label="Vulkan" value={gpu.vulkanSupported} />
+      <CapabilityRow
+        label="shaderBufferInt64Atomics"
+        value={gpu.shaderBufferInt64Atomics}
+        monoLabel
+      />
     </div>
   );
 }
@@ -177,434 +205,378 @@ export function RightInspector({
   return (
     <aside
       aria-label="Telemetry and hardware"
-      className="flex min-h-0 flex-col border-edge bg-surface/40 min-[960px]:border-l max-[959px]:border-t"
+      className="flex min-h-0 flex-col border-edge bg-surface max-[959px]:border-t min-[960px]:border-l"
     >
-      <div className="zone-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-        {/* Live Telemetry Tiles */}
-        <section aria-label="Live telemetry" className="panel-tactile rounded-md p-3">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <h2 className="text-[11px] font-semibold tracking-[0.09em] text-slate-400 uppercase">
-              Live telemetry
-            </h2>
-            {telemetry ? (
-              <StatusLed
-                tone="live"
-                label={formatClockTime(telemetry.timestamp)}
-                mono
-                pulse
-              />
-            ) : (
-              <StatusLed tone="offline" label="Waiting" mono />
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <TelemetryTile
+      <div className="zone-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {/* Live telemetry readout table */}
+        <section aria-label="Live telemetry" className="shrink-0">
+          <SectionHeader
+            title="Telemetry"
+            right={
+              telemetry ? (
+                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                  {formatClockTime(telemetry.timestamp)}
+                </span>
+              ) : (
+                <span className="font-mono text-[11px] text-slate-400">Waiting</span>
+              )
+            }
+          />
+          <div>
+            <ReadoutRow
               label="CPU load"
-              value={formatPercent(telemetry?.cpuLoadPercent ?? null)}
+              value={
+                telemetry?.cpuLoadPercent !== null && telemetry
+                  ? `${Math.round(telemetry.cpuLoadPercent)}`
+                  : ''
+              }
+              unit="%"
               percent={telemetry?.cpuLoadPercent ?? null}
-              subtext={telemetry?.cpuLoadPercent !== null && telemetry ? 'Host utilization' : undefined}
-              unavailable={telemetry?.cpuLoadPercent === null || telemetry === null}
+              tone="live"
+              unavailable={telemetry === null || telemetry.cpuLoadPercent === null}
             />
-            <TelemetryTile
+            <ReadoutRow
               label="RAM used"
-              value={ramPercent !== null ? formatPercent(ramPercent) : '—'}
-              percent={ramPercent}
-              subtext={
+              value={
                 ram && ramUsedBytes !== null
                   ? `${formatBytes(ramUsedBytes)} / ${formatBytes(ram.totalBytes)}`
-                  : undefined
+                  : ''
               }
+              percent={ramPercent}
+              tone="live"
               unavailable={ram === null}
             />
-            <TelemetryTile
+            <ReadoutRow
               label="GPU load"
-              value={formatPercent(telemetry?.gpuLoadPercent ?? null)}
-              percent={telemetry?.gpuLoadPercent ?? null}
-              subtext={telemetry?.gpuLoadPercent !== null && telemetry ? 'Active adapter' : undefined}
-              unavailable={telemetry?.gpuLoadPercent === null || telemetry === null}
-            />
-            <TelemetryTile
-              label="VRAM used"
-              value={formatBytesOrDash(telemetry?.vramUsedBytes ?? null)}
-              subtext={telemetry?.vramUsedBytes !== null && telemetry ? 'Allocated VRAM' : undefined}
-              unavailable={telemetry?.vramUsedBytes === null || telemetry === null}
-            />
-            <TelemetryTile
-              label="Tokens in / out"
               value={
-                telemetry
-                  ? `${formatNumber(telemetry.inputTokens)} / ${formatNumber(telemetry.outputTokens)}`
-                  : '—'
+                telemetry?.gpuLoadPercent !== null && telemetry
+                  ? `${Math.round(telemetry.gpuLoadPercent)}`
+                  : ''
               }
-              subtext={telemetry ? 'Session totals' : undefined}
+              unit="%"
+              tone="live"
+              unavailable={telemetry === null || telemetry.gpuLoadPercent === null}
+            />
+            <ReadoutRow
+              label="VRAM used"
+              value={
+                telemetry?.vramUsedBytes !== null && telemetry
+                  ? formatBytes(telemetry.vramUsedBytes)
+                  : ''
+              }
+              tone="live"
+              unavailable={telemetry === null || telemetry.vramUsedBytes === null}
+            />
+            <ReadoutRow
+              label="Tokens in"
+              value={telemetry ? formatNumber(telemetry.inputTokens) : ''}
+              tone="live"
               unavailable={telemetry === null}
             />
-            <TelemetryTile
-              label="Tokens / sec"
-              value={
-                telemetry?.tokensPerSecond !== null && telemetry !== null
-                  ? `${telemetry.tokensPerSecond.toFixed(1)}`
-                  : '—'
-              }
-              subtext={telemetry?.tokensPerSecond !== null && telemetry ? 't/s throughput' : undefined}
-              unavailable={telemetry?.tokensPerSecond === null || telemetry === null}
+            <ReadoutRow
+              label="Tokens out"
+              value={telemetry ? formatNumber(telemetry.outputTokens) : ''}
+              tone="live"
+              unavailable={telemetry === null}
             />
-            <div className="col-span-2">
-              <TelemetryTile
-                label="Latency"
-                value={
-                  telemetry?.latencyMs !== null && telemetry !== null
-                    ? `${Math.round(telemetry.latencyMs)} ms`
-                    : '—'
-                }
-                subtext={telemetry?.latencyMs !== null && telemetry ? 'Round-trip sample' : undefined}
-                unavailable={telemetry?.latencyMs === null || telemetry === null}
-              />
-            </div>
+            <ReadoutRow
+              label="Throughput"
+              value={
+                telemetry?.tokensPerSecond !== null && telemetry
+                  ? telemetry.tokensPerSecond.toFixed(1)
+                  : ''
+              }
+              unit="t/s"
+              tone="live"
+              unavailable={telemetry === null || telemetry.tokensPerSecond === null}
+            />
+            <ReadoutRow
+              label="Latency"
+              value={
+                telemetry?.latencyMs !== null && telemetry
+                  ? formatNumber(Math.round(telemetry.latencyMs))
+                  : ''
+              }
+              unit="ms"
+              tone="live"
+              unavailable={telemetry === null || telemetry.latencyMs === null}
+            />
           </div>
         </section>
 
-        {/* PC Spec Scanner */}
-        <section aria-label="PC Spec Scanner" className="panel-tactile rounded-md p-3">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <h2 className="text-[11px] font-semibold tracking-[0.09em] text-slate-400 uppercase">
-              PC Spec Scanner
-            </h2>
-            <button
-              type="button"
-              onClick={onRescanHardware}
-              disabled={hardwareScanning}
-              className="btn-tactile inline-flex cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-[11px] font-medium text-slate-100"
-            >
-              <RefreshIcon
-                width={12}
-                height={12}
-                className={hardwareScanning ? 'animate-spin text-glow' : 'text-glow'}
-              />
-              <span>{hardwareScanning ? 'Scanning…' : 'Rescan Hardware'}</span>
-            </button>
-          </div>
-
-          {hardwareScanning && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="mb-2.5 rounded border border-electric/45 bg-cobalt/15 px-2.5 py-2 text-xs text-slate-200"
-            >
-              <p className="font-medium text-glow">Scanning CPU, RAM, and GPUs…</p>
-              <p className="mt-0.5 text-[11px] text-slate-300">
-                This can take about 5 seconds. Engine status reloads automatically when done.
-              </p>
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-chassis">
-                <div className="h-full w-2/5 animate-pulse rounded-full bg-electric" />
-              </div>
-            </div>
-          )}
+        {/* Hardware readout table */}
+        <section aria-label="Hardware" className="shrink-0">
+          <SectionHeader
+            title="Hardware"
+            right={
+              hardwareScanning ? (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase"
+                >
+                  Scanning
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRescanHardware}
+                  className="control inline-flex h-6 shrink-0 cursor-pointer items-center self-center rounded px-2 text-[11px] font-medium whitespace-nowrap text-slate-100"
+                >
+                  Rescan
+                </button>
+              )
+            }
+          />
 
           {hardwareError && (
-            <div
-              role="alert"
-              className="mb-2.5 space-y-2 rounded border border-rose-500/35 bg-rose-950/35 p-2.5 text-xs text-rose-200"
-            >
-              <p className="flex items-start gap-1.5">
-                <AlertIcon width={13} height={13} className="mt-0.5 shrink-0 text-rose-300" />
-                <span>{hardwareError}</span>
+            <div role="alert" className="space-y-2 border-b border-edge px-3 py-2.5 text-xs text-slate-100">
+              <p className="flex items-start gap-1.5 leading-snug">
+                <AlertIcon width={13} height={13} className="mt-0.5 shrink-0" />
+                <span className="break-words">{hardwareError}</span>
               </p>
+              <button
+                type="button"
+                onClick={onRescanHardware}
+                disabled={hardwareScanning}
+                className="control inline-flex h-6 cursor-pointer items-center rounded px-2 text-[11px] font-medium text-slate-100"
+              >
+                Retry
+              </button>
             </div>
           )}
 
           {hardwareLoading && !hardware ? (
-            <div className="space-y-2 py-1" role="status" aria-live="polite">
-              <div className="h-14 animate-pulse rounded bg-chassis" />
-              <div className="h-24 animate-pulse rounded bg-chassis" />
-              <span className="sr-only">Scanning hardware…</span>
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex min-h-[140px] items-start border-b border-edge px-3 py-3 text-xs text-slate-400"
+            >
+              Loading
             </div>
           ) : hardware ? (
-            <div className="space-y-2.5">
-              {/* CPU */}
-              <div className="panel-recessed rounded-md p-2.5">
-                <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.07em] text-slate-400 uppercase">
-                  <CpuIcon width={12} height={12} className="text-glow" />
-                  <span>CPU</span>
-                </div>
-                <p className="break-words text-xs font-semibold text-slate-100">
-                  {hardware.cpu.model}
-                </p>
-                <p className="mt-1 font-mono text-[11px] text-slate-300 tabular-nums">
-                  {hardware.cpu.physicalCores !== null
-                    ? `${hardware.cpu.physicalCores} cores · ${hardware.cpu.logicalCores} threads`
-                    : `${hardware.cpu.logicalCores} logical threads (physical count unavailable)`}
-                </p>
-              </div>
-
-              {/* RAM live bar */}
-              <div className="panel-recessed rounded-md p-2.5">
-                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold tracking-[0.07em] text-slate-400 uppercase">
-                  <span>Memory (RAM)</span>
-                  {ram && (
-                    <span className="font-mono text-[11px] font-normal text-glow tabular-nums">
-                      {formatBytes(ram.freeBytes)} free
-                    </span>
-                  )}
-                </div>
-                {ram && ramUsedBytes !== null && ramPercent !== null && (
-                  <>
-                    <div
-                      role="progressbar"
-                      aria-label="RAM usage"
-                      aria-valuenow={Math.round(ramPercent)}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      className="h-2 w-full overflow-hidden rounded-full bg-surface"
-                    >
-                      <div
-                        className="h-full rounded-full bg-electric transition-[width] duration-300"
-                        style={{ width: `${Math.max(0, Math.min(100, ramPercent))}%` }}
-                      />
-                    </div>
-                    <p className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-slate-300 tabular-nums">
-                      <span>{formatBytes(ramUsedBytes)} used</span>
-                      <span>{formatBytes(ram.totalBytes)} total</span>
-                    </p>
-                  </>
-                )}
-              </div>
-
-              {/* GPUs */}
-              <div className="space-y-2">
-                <h3 className="flex items-center justify-between text-[10px] font-semibold tracking-[0.07em] text-slate-400 uppercase">
-                  <span>GPUs</span>
-                  <span className="font-mono text-[10px] text-slate-300 tabular-nums">
-                    {hardware.gpus.length} detected
+            <div>
+              <ReadoutRow label="CPU" value={hardware.cpu.model} wrapValue />
+              <ReadoutRow
+                label="Cores"
+                value={
+                  hardware.cpu.physicalCores !== null
+                    ? `${hardware.cpu.physicalCores} cores / ${hardware.cpu.logicalCores} threads`
+                    : `${hardware.cpu.logicalCores} threads`
+                }
+              />
+              <ReadoutRow label="RAM total" value={formatBytes(hardware.ram.totalBytes)} />
+              <ReadoutRow label="Scanned" value={formatClockTime(hardware.scannedAt)} />
+              {hardware.gpus.length === 0 ? (
+                <div className="grid min-h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 border-b border-edge px-3 py-1">
+                  <span className="text-xs text-slate-400">GPU</span>
+                  <span className="text-right font-mono text-[11px] text-slate-400">
+                    None detected
                   </span>
-                </h3>
-                {hardware.gpus.length === 0 ? (
-                  <p className="panel-recessed rounded-md p-2.5 text-xs text-slate-400">
-                    No discrete or integrated GPU detected.
-                  </p>
-                ) : (
-                  hardware.gpus.map((gpu, idx) => (
-                    <GpuCard key={`${gpu.name}-${idx}`} gpu={gpu} />
-                  ))
-                )}
-              </div>
-
-              <p className="text-right font-mono text-[10px] text-slate-400 tabular-nums">
-                Last scan: {formatClockTime(hardware.scannedAt)}
-              </p>
+                </div>
+              ) : (
+                hardware.gpus.map((gpu, idx) => (
+                  <GpuRows key={`${gpu.name}-${idx}`} gpu={gpu} index={idx} />
+                ))
+              )}
             </div>
-          ) : (
-            <p className="panel-recessed rounded p-2.5 text-xs text-slate-400">
-              No hardware profile available yet. Click Rescan Hardware to probe this PC.
+          ) : !hardwareError ? (
+            <p className="border-b border-edge px-3 py-3 text-xs text-slate-400">
+              No hardware profile.
             </p>
-          )}
+          ) : null}
         </section>
 
-        {/* Local Brain Engine Card */}
+        {/* Local Brain readout table */}
         <section
           ref={engineSectionRef}
           tabIndex={-1}
           aria-label="Local Brain engine"
-          className="panel-tactile rounded-md p-3"
+          className="shrink-0"
         >
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <h2 className="text-[11px] font-semibold tracking-[0.09em] text-slate-400 uppercase">
-              Local Brain engine
-            </h2>
-            <button
-              type="button"
-              onClick={onRetryEngine}
-              disabled={engineLoading}
-              aria-label="Reload local engine status"
-              title="Reload engine status"
-              className="btn-tactile flex h-6 w-6 cursor-pointer items-center justify-center rounded text-slate-300"
-            >
-              <RefreshIcon width={11} height={11} />
-            </button>
-          </div>
+          <SectionHeader
+            title="Local Brain"
+            right={
+              <button
+                type="button"
+                onClick={onRetryEngine}
+                disabled={engineLoading}
+                aria-label="Reload local engine status"
+                title="Reload engine status"
+                className="control flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center self-center rounded text-slate-300 hover:text-slate-100"
+              >
+                <RefreshIcon width={12} height={12} />
+              </button>
+            }
+          />
 
           {engineLoading && !engine ? (
-            <div className="space-y-2 py-1" role="status" aria-live="polite">
-              <div className="h-20 animate-pulse rounded bg-chassis" />
-              <div className="h-20 animate-pulse rounded bg-chassis" />
-              <span className="sr-only">Checking local engine…</span>
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex min-h-[120px] items-start border-b border-edge px-3 py-3 text-xs text-slate-400"
+            >
+              Loading
             </div>
           ) : engineError && !engine ? (
-            <div
-              role="alert"
-              className="space-y-2 rounded border border-rose-500/35 bg-rose-950/35 p-2.5 text-xs text-rose-200"
-            >
-              <p className="flex items-start gap-1.5">
-                <AlertIcon width={13} height={13} className="mt-0.5 shrink-0 text-rose-300" />
-                <span>{engineError}</span>
+            <div role="alert" className="space-y-2 border-b border-edge px-3 py-2.5 text-xs text-slate-100">
+              <p className="flex items-start gap-1.5 leading-snug">
+                <AlertIcon width={13} height={13} className="mt-0.5 shrink-0" />
+                <span className="break-words">{engineError}</span>
               </p>
               <button
                 type="button"
                 onClick={onRetryEngine}
-                className="btn-tactile inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] text-slate-100"
+                className="control inline-flex h-6 cursor-pointer items-center rounded px-2 text-[11px] font-medium text-slate-100"
               >
-                <RefreshIcon width={11} height={11} />
                 Retry
               </button>
             </div>
           ) : engine ? (
-            <div className="space-y-3">
-              {/* Sub-block 1: RECOMMENDED (distinct from installed) */}
-              <div className="rounded-md border border-electric/50 bg-cobalt/12 p-2.5">
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-glow uppercase">
-                    Recommended for this PC
-                  </span>
-                  <span className="rounded border border-electric/60 bg-cobalt/25 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                    {RUNTIME_LABELS[engine.recommendation.runtime]}
-                  </span>
-                </div>
-                <p className="text-xs leading-relaxed text-slate-200">
-                  {engine.recommendation.reason}
-                </p>
+            <div>
+              <ReadoutRow
+                label="Engine"
+                value={engine.engine === 'none' ? 'None' : RUNTIME_LABELS[engine.engine]}
+              />
+              {engine.recommendation.runtime !== engine.engine && (
+                <ReadoutRow
+                  label="Recommended"
+                  value={RUNTIME_LABELS[engine.recommendation.runtime]}
+                />
+              )}
+              <ReadoutRow
+                label="Loaded model"
+                value={engine.runningModelId ?? 'None'}
+                wrapValue
+              />
+              <ReadoutRow
+                label="Model"
+                value={engine.recommendation.modelId ?? 'None'}
+                wrapValue
+              />
+              <ReadoutRow
+                label="Size"
+                value={
+                  engine.recommendation.modelSizeBytes !== null
+                    ? formatBytes(engine.recommendation.modelSizeBytes)
+                    : ''
+                }
+                unavailable={engine.recommendation.modelSizeBytes === null}
+              />
+              <ReadoutRow
+                label="Context"
+                value={
+                  engine.recommendation.contextCapTokens !== null
+                    ? formatContextTokens(engine.recommendation.contextCapTokens)
+                    : ''
+                }
+                unavailable={engine.recommendation.contextCapTokens === null}
+              />
+              <ReadoutRow
+                label="Tier"
+                value={engine.recommendation.tier !== null ? capitalize(engine.recommendation.tier) : ''}
+                unavailable={engine.recommendation.tier === null}
+              />
 
-                <dl className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-2 border-t border-edge/80 pt-2 font-mono text-[11px]">
-                  <div className="col-span-2">
-                    <dt className="text-[10px] text-slate-400">Recommended model</dt>
-                    <dd className="break-all text-slate-100">
-                      {engine.recommendation.modelId ?? 'No safe local model'}
-                      {engine.recommendation.modelSizeBytes !== null && (
-                        <span className="ml-1.5 text-slate-400 tabular-nums">
-                          ({formatBytes(engine.recommendation.modelSizeBytes)})
-                        </span>
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] text-slate-400">Tier</dt>
-                    <dd className="capitalize text-slate-200">
-                      {engine.recommendation.tier ?? '—'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] text-slate-400">Safe context cap</dt>
-                    <dd className="text-slate-200 tabular-nums">
-                      {formatContextTokens(engine.recommendation.contextCapTokens)}
-                    </dd>
-                  </div>
-                </dl>
+              <p className="border-b border-edge px-3 py-2 text-xs leading-relaxed text-slate-300">
+                {engine.recommendation.reason}
+              </p>
+
+              <div className="flex h-7 items-center border-b border-edge px-3">
+                <h3 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
+                  Runtimes
+                </h3>
               </div>
+              <ul>
+                {runtimeOrder.map((id) => {
+                  const rt = engine.runtimes[id];
+                  const isRecommended = engine.recommendation.runtime === id;
+                  const state: LedState = rt.installed && rt.running ? 'on' : 'off';
+                  const stateLabel = !rt.installed
+                    ? 'Missing'
+                    : rt.running
+                      ? 'Running'
+                      : 'Stopped';
 
-              {/* Sub-block 2: INSTALLED & ROUTED */}
-              <div className="panel-recessed space-y-2.5 rounded-md p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-semibold tracking-[0.08em] text-slate-400 uppercase">
-                    Installed runtimes
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-300">
-                    Routed:{' '}
-                    <strong className="text-slate-100">
-                      {engine.engine === 'none' ? 'None' : RUNTIME_LABELS[engine.engine]}
-                    </strong>
-                  </span>
-                </div>
-
-                <ul className="space-y-1.5">
-                  {runtimeOrder.map((id) => {
-                    const rt = engine.runtimes[id];
-                    const isRecommended = engine.recommendation.runtime === id;
-                    const isRouted = engine.engine === id;
-                    const serverTone: LedTone = !rt.installed
-                      ? 'offline'
-                      : rt.running
-                        ? 'ready'
-                        : 'warn';
-                    const serverLabel = !rt.installed
-                      ? 'Not installed'
-                      : rt.running
-                        ? 'Running'
-                        : 'Stopped';
-
-                    return (
-                      <li
-                        key={id}
-                        className={`rounded border px-2.5 py-2 ${
-                          isRouted ? 'border-edge bg-surface' : 'border-edge/70 bg-chassis'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="text-xs font-semibold text-slate-100">
-                              {RUNTIME_LABELS[id]}
-                            </span>
-                            {isRecommended && (
-                              <span className="rounded border border-electric/45 px-1 py-0.5 font-mono text-[9px] leading-none text-glow uppercase">
-                                Rec
-                              </span>
-                            )}
-                          </div>
-                          <StatusLed tone={serverTone} label={serverLabel} mono />
-                        </div>
-                        <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
-                          <span>
-                            {rt.installed ? 'Installed' : 'Missing'}
-                            {rt.version !== null ? ` · v${rt.version}` : ''}
+                  return (
+                    <li
+                      key={id}
+                      className="grid h-7 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline content-center gap-2 border-b border-edge px-3 leading-4"
+                    >
+                      <div className="flex min-w-0 items-baseline gap-1.5">
+                        <span className="truncate text-xs font-normal text-slate-300">
+                          {RUNTIME_LABELS[id]}
+                        </span>
+                        {isRecommended && (
+                          <span className="shrink-0 font-mono text-[11px] text-slate-400 uppercase">
+                            rec
                           </span>
-                          {isRouted && <span className="text-glow">Active route</span>}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                        {rt.version !== null ? `v${rt.version}` : ''}
+                      </span>
+                      <StatusLed
+                        state={state}
+                        label={stateLabel}
+                        mono
+                        className="justify-self-end"
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
 
-                <div className="border-t border-edge pt-2 font-mono text-[11px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-slate-400 uppercase">Loaded model</span>
-                    <span className="truncate text-slate-100">
-                      {engine.runningModelId ?? 'None loaded'}
+              {engine.engine !== 'none' && (
+                <div>
+                  <div className="grid h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
+                    <h3 className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
+                      Models
+                    </h3>
+                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                      {engine.availableModels.length}
                     </span>
                   </div>
-                </div>
-
-                {engine.engine === 'none' && (
-                  <p className="rounded border border-amber-500/35 bg-amber-950/30 px-2 py-1.5 text-[11px] leading-snug text-amber-200">
-                    No suitable runtime is installed yet. Install{' '}
-                    {RUNTIME_LABELS[engine.recommendation.runtime]} to run local models.
-                  </p>
-                )}
-
-                {engine.engine !== 'none' && (
-                  <div className="border-t border-edge pt-2">
-                    <p className="mb-1 text-[10px] font-semibold tracking-[0.07em] text-slate-400 uppercase">
-                      Available models ({engine.availableModels.length})
+                  {engine.availableModels.length === 0 ? (
+                    <p className="border-b border-edge px-3 py-2 text-xs text-slate-400">
+                      {engine.runtimes[engine.engine].running
+                        ? 'No models downloaded.'
+                        : `Start ${RUNTIME_LABELS[engine.engine]} to list models.`}
                     </p>
-                    {engine.availableModels.length === 0 ? (
-                      <p className="text-[11px] text-slate-400">
-                        {engine.runtimes[engine.engine].running
-                          ? 'No models downloaded in this runtime yet.'
-                          : `Start ${RUNTIME_LABELS[engine.engine]} to list installed models.`}
-                      </p>
-                    ) : (
-                      <ul className="space-y-1">
-                        {engine.availableModels.map((model) => (
-                          <li
-                            key={model.id}
-                            className="flex items-center justify-between gap-2 rounded bg-surface px-2 py-1 font-mono text-[10px]"
-                          >
-                            <span className="truncate text-slate-200" title={model.id}>
-                              {model.id}
-                            </span>
-                            <span className="shrink-0 text-slate-400 tabular-nums">
-                              {model.sizeBytes !== null ? formatBytes(model.sizeBytes) : '—'}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <ul>
+                      {engine.availableModels.map((model) => (
+                        <li
+                          key={model.id}
+                          className="grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 border-b border-edge px-3 pt-[5px] pb-[6px] font-mono text-[11px] leading-4"
+                        >
+                          <span className="min-w-0 truncate text-slate-300" title={model.id}>
+                            {model.id}
+                          </span>
+                          <span className="shrink-0 text-slate-400 tabular-nums">
+                            {model.sizeBytes !== null ? formatBytes(model.sizeBytes) : 'Not measured'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {engineError && (
-                <p role="alert" className="text-[11px] text-rose-300">
-                  Refresh failed: {engineError}
-                </p>
+                <div role="alert" className="space-y-1.5 border-b border-edge px-3 py-2 text-xs text-slate-100">
+                  <p className="flex items-start gap-1.5">
+                    <AlertIcon width={13} height={13} className="mt-0.5 shrink-0" />
+                    <span className="break-words">Refresh failed: {engineError}</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onRetryEngine}
+                    className="control inline-flex h-6 cursor-pointer items-center rounded px-2 text-[11px] font-medium text-slate-100"
+                  >
+                    Retry
+                  </button>
+                </div>
               )}
             </div>
           ) : null}
