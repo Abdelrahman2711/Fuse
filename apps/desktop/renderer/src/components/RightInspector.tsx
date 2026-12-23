@@ -28,8 +28,8 @@ function SectionHeader({
   right?: React.ReactNode;
 }) {
   return (
-    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-edge px-3">
-      <h2 className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
+    <div className="grid h-8 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-baseline content-center gap-2 border-b border-edge px-3">
+      <h2 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
         {title}
       </h2>
       {right}
@@ -58,24 +58,24 @@ function ReadoutRow({
   const clamped = showMeter ? Math.max(0, Math.min(100, percent)) : 0;
   const valueClass =
     tone === 'live'
-      ? 'font-mono text-xs font-medium text-slate-100 tabular-nums'
-      : 'font-mono text-xs font-normal text-slate-300 tabular-nums';
+      ? 'font-mono text-xs leading-4 font-medium text-slate-100 tabular-nums'
+      : 'font-mono text-xs leading-4 font-normal text-slate-300 tabular-nums';
 
   return (
     <div
-      className={`relative grid min-h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 px-3 ${
-        showMeter ? 'pb-[5px] pt-1' : wrapValue ? 'border-b border-edge py-1.5' : 'border-b border-edge py-1'
-      }`}
+      className={`relative grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 px-3 ${
+        wrapValue ? 'min-h-7 py-[4px] leading-4' : 'h-7 content-center leading-none'
+      } ${showMeter ? '' : 'border-b border-edge'}`}
     >
-      <span className="shrink-0 text-xs text-slate-400">{label}</span>
-      <div className="min-w-0 text-right">
+      <span className="shrink-0 text-xs leading-4 text-slate-400">{label}</span>
+      <div className="min-w-0 text-right leading-4">
         {unavailable ? (
-          <span className="text-[11px] text-slate-400">Not measured</span>
+          <span className="text-[11px] leading-4 text-slate-400">Not measured</span>
         ) : (
           <span className={`${valueClass} ${wrapValue ? 'break-words' : 'whitespace-nowrap'}`}>
             {value}
             {unit !== undefined && (
-              <span className="ml-1 font-mono text-[11px] font-normal text-slate-400 tabular-nums">
+              <span className="ml-1 font-mono text-[11px] leading-4 font-normal text-slate-400 tabular-nums">
                 {unit}
               </span>
             )}
@@ -109,9 +109,9 @@ function CapabilityRow({
   const statusText = value === true ? 'Supported' : value === false ? 'Unsupported' : 'Unknown';
 
   return (
-    <div className="grid min-h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 border-b border-edge px-3 py-1">
+    <div className="grid h-7 grid-cols-[auto_minmax(0,1fr)] items-baseline content-center gap-x-3 border-b border-edge px-3 leading-none">
       <span
-        className={`min-w-0 truncate text-slate-400 ${
+        className={`min-w-0 truncate leading-4 text-slate-400 ${
           monoLabel ? 'font-mono text-[11px]' : 'text-xs'
         }`}
         title={label}
@@ -119,7 +119,7 @@ function CapabilityRow({
         {label}
       </span>
       <span
-        className={`text-right font-mono text-xs font-normal whitespace-nowrap ${
+        className={`text-right font-mono text-xs leading-4 font-normal whitespace-nowrap ${
           value === true ? 'text-slate-300' : 'text-slate-400'
         }`}
       >
@@ -321,7 +321,7 @@ export function RightInspector({
                 <button
                   type="button"
                   onClick={onRescanHardware}
-                  className="control inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap text-slate-100"
+                  className="control inline-flex h-6 shrink-0 cursor-pointer items-center self-center rounded px-2 text-[11px] font-medium whitespace-nowrap text-slate-100"
                 >
                   Rescan
                 </button>
@@ -403,7 +403,7 @@ export function RightInspector({
                 disabled={engineLoading}
                 aria-label="Reload local engine status"
                 title="Reload engine status"
-                className="control flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-slate-300 hover:text-slate-100"
+                className="control flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center self-center rounded text-slate-300 hover:text-slate-100"
               >
                 <RefreshIcon width={12} height={12} />
               </button>
@@ -483,7 +483,7 @@ export function RightInspector({
               </p>
 
               <div className="flex h-7 items-center border-b border-edge px-3">
-                <h3 className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
+                <h3 className="text-[11px] leading-none font-semibold tracking-[0.06em] text-slate-400 uppercase">
                   Runtimes
                 </h3>
               </div>
@@ -501,7 +501,7 @@ export function RightInspector({
                   return (
                     <li
                       key={id}
-                      className="grid h-8 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline content-center gap-2 border-b border-edge px-3"
+                      className="grid h-7 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline content-center gap-2 border-b border-edge px-3 leading-4"
                     >
                       <div className="flex min-w-0 items-baseline gap-1.5">
                         <span className="truncate text-xs font-normal text-slate-300">
@@ -548,7 +548,7 @@ export function RightInspector({
                       {engine.availableModels.map((model) => (
                         <li
                           key={model.id}
-                          className="grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 border-b border-edge px-3 py-1 font-mono text-[11px]"
+                          className="grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 border-b border-edge px-3 pt-[5px] pb-[6px] font-mono text-[11px] leading-4"
                         >
                           <span className="min-w-0 truncate text-slate-300" title={model.id}>
                             {model.id}

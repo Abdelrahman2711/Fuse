@@ -283,13 +283,13 @@ export function LeftRail({
                           {mission.title}
                         </span>
                         {mission.status === 'failed' ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-100 uppercase">
-                            <AlertIcon width={11} height={11} className="shrink-0" />
+                          <span className="inline-flex shrink-0 items-baseline gap-1 font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-100 uppercase">
+                            <AlertIcon width={11} height={11} className="relative top-[1.5px] shrink-0" />
                             {MISSION_STATUS_LABELS[mission.status]}
                           </span>
                         ) : (
                           mission.status !== 'active' && (
-                            <span className="shrink-0 font-mono text-[11px] tracking-[0.04em] text-slate-400 uppercase">
+                            <span className="shrink-0 font-mono text-[11px] leading-none tracking-[0.04em] text-slate-400 uppercase">
                               {MISSION_STATUS_LABELS[mission.status]}
                             </span>
                           )

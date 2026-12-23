@@ -239,18 +239,18 @@ export function CenterCanvas({
         <>
           {/* Mission Header — stage is shown in the title bar switch, not repeated here. */}
           <header className="shrink-0 border-b border-edge bg-chassis px-4 py-3">
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex items-baseline justify-between gap-3">
               <h1 className="min-w-0 flex-1 text-base font-semibold leading-snug break-words text-slate-100">
                 {mission.title}
               </h1>
               {mission.status === 'failed' ? (
-                <span className="inline-flex shrink-0 items-center gap-1 pt-0.5 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-100 uppercase">
-                  <AlertIcon width={11} height={11} className="shrink-0" />
+                <span className="inline-flex shrink-0 items-baseline gap-1 font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-100 uppercase">
+                  <AlertIcon width={11} height={11} className="relative top-[1.5px] shrink-0" />
                   {MISSION_STATUS_LABELS[mission.status]}
                 </span>
               ) : (
                 mission.status !== 'active' && (
-                  <span className="shrink-0 pt-0.5 font-mono text-[11px] font-medium tracking-[0.04em] text-slate-300 uppercase">
+                  <span className="shrink-0 font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-300 uppercase">
                     {MISSION_STATUS_LABELS[mission.status]}
                   </span>
                 )
@@ -355,7 +355,7 @@ export function CenterCanvas({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[11px] leading-none text-slate-400">
             <span>Saved locally. No agent reads notes yet.</span>
             <span
               className={`shrink-0 font-mono tabular-nums ${

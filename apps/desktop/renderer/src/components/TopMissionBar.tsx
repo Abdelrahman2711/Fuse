@@ -45,15 +45,15 @@ export function TopMissionBar({
         }}
       >
         {/* Left: neutral mark, wordmark, system state */}
-        <div className="flex shrink-0 items-center gap-3">
-          <div className="flex items-center gap-2 text-slate-100">
-            <FuseMarkIcon />
-            <span className="text-sm font-semibold tracking-[0.14em]">FUSE</span>
+        <div className="flex shrink-0 items-baseline gap-3 text-slate-100">
+          <div className="inline-flex items-baseline gap-2">
+            <FuseMarkIcon className="self-center" />
+            <span className="text-sm leading-none font-semibold tracking-[0.14em]">FUSE</span>
           </div>
-          <span aria-hidden="true" className="h-4 w-px bg-edge" />
+          <span aria-hidden="true" className="h-4 w-px self-center bg-edge" />
           {systemStatus === 'degraded' ? (
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[11px] font-medium tracking-[0.04em] text-slate-100 uppercase">
-              <AlertIcon width={12} height={12} className="shrink-0" />
+            <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-100 uppercase">
+              <AlertIcon width={12} height={12} className="relative top-[1.5px] shrink-0" />
               Degraded
             </span>
           ) : (
