@@ -1,0 +1,9 @@
+{
+  "name": "@fuse/agent-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": { "typecheck": "tsc", "test": "node --test" },
+  "dependencies": { "@fuse/shared": "0.0.0" }
+}
