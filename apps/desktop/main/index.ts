@@ -32,7 +32,9 @@ function createWindow(): void {
   });
 
   const telemetryTimer = setInterval(() => {
-    window.webContents.send(IPC_TELEMETRY_CHANNEL, getTelemetrySnapshot());
+    void getTelemetrySnapshot().then((snapshot) => {
+      if (!window.isDestroyed()) window.webContents.send(IPC_TELEMETRY_CHANNEL, snapshot);
+    });
   }, TELEMETRY_INTERVAL_MS);
   window.on('closed', () => clearInterval(telemetryTimer));
 

@@ -72,12 +72,14 @@ The PC Spec Scanner detects the hardware, and Fuse picks one of two engines auto
 
 Routing rules:
 
-- A capability the scanner could not determine counts as missing, so the machine falls back to Ollama.
-- Fuse checks RAM headroom before it loads a model.
-- Fuse caps the context length for the machine's recommended tier.
+- Magnitude's Vulkan backend needs `shaderBufferInt64Atomics`. NVIDIA and Apple GPUs use CUDA and Metal, so an unknown Vulkan capability does not rule them out. For every other GPU, unknown counts as missing and the machine falls back to Ollama.
+- If no Magnitude model fits the GPU's memory, the machine falls back to Ollama.
+- Ollama ignores integrated GPUs unless `OLLAMA_IGPU_ENABLE=1` is set, so Iris Xe laptops run on the CPU by default.
+- RAM headroom: Fuse plans with the free RAM less a reserve of 2 GiB or 10% of total RAM, whichever is larger.
+- Context cap: the largest step that fits next to the model. Steps are 8K, 16K, and 32K for Ollama, and 32K, 64K, and 128K for Magnitude.
 - Users must never hit an out-of-memory crash or a 409 error from a local engine.
 
-Milestone 1 sets the RAM headroom thresholds, model tiers, and context caps from measurements on real hardware.
+The model list and thresholds are in `packages/agent-core/src/local-brain/routing.ts`. They are estimates from published model sizes and GGUF headers. Replace them with measurements once Fuse can run models.
 
 ## Tech stack
 

@@ -8,7 +8,7 @@ const EXTENSIONS = isWindows ? ['.exe', '.cmd'] : [''];
 // Apps started from the macOS or Linux desktop do not inherit the shell's PATH.
 const EXTRA_DIRS = isWindows
   ? []
-  : ['/usr/local/bin', '/opt/homebrew/bin', join(os.homedir(), '.local/bin')];
+  : ['/usr/local/bin', '/opt/homebrew/bin', join(os.homedir(), '.local/bin'), join(os.homedir(), '.magnitude/bin')];
 
 async function isExecutableFile(path: string): Promise<boolean> {
   try {
