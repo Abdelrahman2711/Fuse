@@ -48,7 +48,7 @@ function makeRequest(signal = new AbortController().signal) {
       runId: 'r1',
       prompt: 'Say hi',
       cwd: '.',
-      access: 'read' as const,
+      access: 'none' as const,
       signal,
       emit: (event: AgentStreamEvent) => events.push(event),
     },

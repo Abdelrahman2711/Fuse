@@ -1,32 +1,20 @@
 import { relative } from 'node:path';
-import type { AgentStreamEvent, AgentStreamEventType } from '@fuse/shared';
-import { findExecutable, runTool, terminalEnv } from '../cli.ts';
-import type { AgentRunner, RunRequest, RunResult } from './types.ts';
+import { findExecutable } from '../cli.ts';
+import { createCliRunner, type Emit, keepEnd, type Outcome, type OutputReader } from './cli-runner.ts';
+import { isJson, type Json, jsonList, parseJson, text } from './json.ts';
+import type { AgentRunner, RunRequest } from './types.ts';
 
 /** Shown as "Opus 5.6" in the agent list. */
 const MODEL = 'claude-opus-5-6';
 
-const READ_TOOLS = 'Read,Glob,Grep';
-const EDIT_TOOLS = `${READ_TOOLS},Edit,Write,Bash`;
+/** The tool list is the boundary: a run that may only talk has no tool at all. */
+const TOOLS: Record<RunRequest['access'], string> = { none: '', edit: 'Read,Glob,Grep,Edit,Write,Bash' };
 
 const TERMINAL_MAX_CHARS = 8000;
-const STDERR_MAX_CHARS = 2000;
 
 const NOT_INSTALLED =
   'Claude Code is not installed. Run "npm install -g @anthropic-ai/claude-code" in a terminal, then try again.';
 const NOT_SIGNED_IN = 'Claude is not signed in. Run "claude" in a terminal and sign in, then try again.';
-
-type Json = Record<string, unknown>;
-
-const isJson = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const jsonList = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isJson) : []);
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-
-/** Keeps the end, where commands print what went wrong. */
-function keepEnd(output: string, maxChars: number): string {
-  return output.length > maxChars ? `…${output.slice(-maxChars)}` : output;
-}
 
 function resultText(content: unknown): string {
   return typeof content === 'string' ? content : jsonList(content).map((part) => text(part.text)).join('\n');
@@ -44,24 +32,17 @@ function patchOf(toolResult: unknown): string {
     .join('\n');
 }
 
-export type ClaudeOutcome = { ok: true; text: string } | { ok: false; message: string };
-
-/**
- * Reads `claude --output-format stream-json`, one line at a time.
- * `outcome` stays null until Claude reports its result. Exported for tests.
- */
-export function createClaudeReader(
-  cwd: string,
-  emit: (type: AgentStreamEventType, content: string, filePath?: string) => void,
-) {
+/** Reads `claude --output-format stream-json`, one line at a time. Exported for tests. */
+export function createClaudeReader(cwd: string, emit: Emit): OutputReader {
   const tools = new Map<string, { name: string; filePath: string | undefined }>();
-  let outcome: ClaudeOutcome | null = null;
+  /** Null until Claude reports its result. */
+  let outcome: Outcome | null = null;
   let afterText = false;
 
-  function send(type: AgentStreamEventType, content: string, filePath?: string): void {
+  const send: Emit = (type, content, filePath) => {
     afterText = type === 'text';
     emit(type, content, filePath);
-  }
+  };
 
   function readStreamEvent({ type, content_block: block, delta }: Json): void {
     if (type === 'content_block_start' && isJson(block) && block.type === 'text' && afterText) send('text', '\n\n');
@@ -104,18 +85,12 @@ export function createClaudeReader(
   }
 
   return {
-    get outcome(): ClaudeOutcome | null {
-      return outcome;
-    },
-    readLine(line: string): void {
-      let message: unknown;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        return;
-      }
+    finish: (exitCode, errors) =>
+      outcome ?? { ok: false, message: explain(errors || `Claude ended early with exit code ${exitCode}.`) },
+    readLine(line) {
+      const message = parseJson(line);
       // Messages with a parent come from a subagent. Its parent reports what matters.
-      if (!isJson(message) || message.parent_tool_use_id) return;
+      if (!message || message.parent_tool_use_id) return;
       const blocks = jsonList(isJson(message.message) ? message.message.content : null);
       if (message.type === 'system' && message.subtype === 'init') send('status', `Working with ${text(message.model)}`);
       else if (message.type === 'stream_event' && isJson(message.event)) readStreamEvent(message.event);
@@ -137,10 +112,9 @@ function claudeArgs(access: RunRequest['access']): string[] {
     '--print',
     ...['--output-format', 'stream-json', '--verbose', '--include-partial-messages'],
     ...['--model', MODEL],
-    // The tool list is the boundary: a read run has no tool that could change anything.
-    ...['--tools', access === 'read' ? READ_TOOLS : EDIT_TOOLS],
-    // Edits in the working folder are accepted. Whatever would ask a person is refused.
-    ...['--permission-mode', access === 'read' ? 'default' : 'acceptEdits'],
+    ...['--tools', TOOLS[access]],
+    // The user allowed file changes and commands for this mission. Whatever else would ask a person is refused.
+    ...(access === 'edit' ? ['--permission-mode', 'acceptEdits', '--allowedTools', 'Bash'] : []),
     ...['--permission-prompts', 'none'],
     // Only the project's own settings: the user's hooks, plugins, MCP servers, and browser stay out of missions.
     ...['--setting-sources', 'project', '--strict-mcp-config', '--no-chrome'],
@@ -150,66 +124,14 @@ function claudeArgs(access: RunRequest['access']): string[] {
 
 /** `command` replaces the installed CLI in tests. */
 export function createClaudeRunner(command?: { file: string; args: string[] }): AgentRunner {
-  return {
+  return createCliRunner({
     id: 'claude',
-    preflight: async () => null,
-    async run({ missionId, runId, prompt, cwd, access, signal, emit }: RunRequest): Promise<RunResult> {
-      const send = (type: AgentStreamEventType, content: string, filePath?: string): void => {
-        const event: AgentStreamEvent = {
-          missionId,
-          runId,
-          runnerId: 'claude',
-          type,
-          content,
-          timestamp: Date.now(),
-        };
-        emit(filePath === undefined ? event : { ...event, filePath });
-      };
-      const fail = (message: string): RunResult => {
-        send('error', message);
-        return { status: 'failed', text: '' };
-      };
-      const stopped = (): RunResult => {
-        send('done', 'Stopped');
-        return { status: 'cancelled', text: '' };
-      };
-
+    name: 'Claude',
+    createReader: createClaudeReader,
+    async locate(access) {
       const file = command?.file ?? (await findExecutable('claude'));
-      if (signal.aborted) return stopped();
-      if (!file) return fail(NOT_INSTALLED);
-
-      const reader = createClaudeReader(cwd, send);
-      let pending = '';
-      let errors = '';
-      try {
-        // The prompt goes through stdin, never through a command line.
-        const exitCode = await runTool(file, [...(command?.args ?? []), ...claudeArgs(access)], {
-          cwd,
-          env: terminalEnv(),
-          signal,
-          input: prompt,
-          onOutput(stream, chunk) {
-            if (signal.aborted) return;
-            if (stream === 'stderr') {
-              errors = keepEnd(errors + chunk, STDERR_MAX_CHARS);
-              return;
-            }
-            const lines = (pending + chunk).split('\n');
-            pending = lines.pop() ?? '';
-            lines.forEach(reader.readLine);
-          },
-        });
-        if (signal.aborted) return stopped();
-        reader.readLine(pending);
-        const { outcome } = reader;
-        if (!outcome) return fail(explain(errors.trim() || `Claude ended early with exit code ${exitCode}.`));
-        if (!outcome.ok) return fail(outcome.message);
-        send('done', '');
-        return { status: 'succeeded', text: outcome.text };
-      } catch (error) {
-        if (signal.aborted) return stopped();
-        return fail(`Claude could not start: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      if (!file) throw new Error(NOT_INSTALLED);
+      return { file, args: [...(command?.args ?? []), ...claudeArgs(access)] };
     },
-  };
+  });
 }

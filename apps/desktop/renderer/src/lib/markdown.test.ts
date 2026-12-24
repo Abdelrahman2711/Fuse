@@ -36,3 +36,9 @@ test('bold, code, and links are read inside a line', () => {
     { kind: 'text', text: ' in App.tsx, 2 ** 3' },
   ]);
 });
+
+test('escaped marks lose their backslash, and a Windows path keeps its own', () => {
+  assert.deepEqual(parseInline('\\# Not a heading \\<b> in C:\\Users\\me'), [
+    { kind: 'text', text: '# Not a heading <b> in C:\\Users\\me' },
+  ]);
+});

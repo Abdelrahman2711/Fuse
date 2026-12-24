@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type AgentRun, LIFECYCLE_STAGES, type MissionSession } from '@fuse/shared';
+import { LIFECYCLE_STAGES, type MissionSession } from '@fuse/shared';
 import { formatBytes, missionTitle, shortCpuName, shortGpuName, stageState } from './format.ts';
 
 test('CPU names lose the marketing words but keep the model', () => {
@@ -43,14 +43,10 @@ test('a mission is named after the first line of its idea, cut between words', (
   assert.equal(missionTitle('x'.repeat(300)).length, 81);
 });
 
-test('earlier stages can be read, later ones are locked, and a spec that never ran was skipped', () => {
+test('earlier stages can be read, and later ones are locked', () => {
   const mission: MissionSession = {
     id: 'm', title: 't', workspacePath: '/w', worktreePath: null, stage: 'build', status: 'active', createdAt: 1, updatedAt: 1,
   };
-  const run: AgentRun = {
-    id: 'r', missionId: 'm', runnerId: 'claude', stage: 'plan', status: 'succeeded', startedAt: 1, endedAt: 2,
-  };
-  const states = (runs: AgentRun[]) => LIFECYCLE_STAGES.map((stage) => stageState(stage, mission, runs));
-  assert.deepEqual(states([run]), ['done', 'skipped', 'current', 'locked', 'locked']);
-  assert.deepEqual(states([run, { ...run, stage: 'spec' }]), ['done', 'done', 'current', 'locked', 'locked']);
+  const states = LIFECYCLE_STAGES.map((stage) => stageState(stage, mission));
+  assert.deepEqual(states, ['done', 'done', 'current', 'locked', 'locked']);
 });

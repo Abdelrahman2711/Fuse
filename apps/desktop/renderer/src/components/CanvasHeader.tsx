@@ -1,5 +1,4 @@
 import {
-  type AgentRun,
   type HardwareProfile,
   LIFECYCLE_STAGES,
   type LifecycleStage,
@@ -72,19 +71,16 @@ function Breadcrumb({
 const STAGE_STYLES: Record<StageState, string> = {
   current: 'bg-cobalt text-white',
   done: 'hover:text-ink active:bg-hover',
-  skipped: 'cursor-not-allowed text-mute',
   locked: 'cursor-not-allowed text-mute opacity-70',
 };
 
 /** Shows where the mission is. A finished stage opens for reading. No click here ever moves the mission. */
 function StagePill({
   mission,
-  runs,
   inspected,
   onInspect,
 }: {
   mission: MissionSession | null;
-  runs: AgentRun[] | null;
   /** The finished stage that is open for reading, or null. */
   inspected: LifecycleStage | null;
   onInspect: (stage: LifecycleStage | null) => void;
@@ -92,7 +88,6 @@ function StagePill({
   function describe(stage: LifecycleStage, state: StageState): string {
     if (mission === null) return 'Open a mission first';
     if (state === 'locked') return STAGE_LOCKED;
-    if (state === 'skipped') return 'Skipped in this mission';
     return state === 'done' ? `View ${STAGE_LABELS[stage]}, read-only` : STAGE_DESCRIPTIONS[stage];
   }
 
@@ -100,12 +95,12 @@ function StagePill({
     <nav aria-label="Mission lifecycle stage">
       <ol className="pill p-1">
         {LIFECYCLE_STAGES.map((stage) => {
-          const state = mission ? stageState(stage, mission, runs ?? []) : 'locked';
+          const state = mission ? stageState(stage, mission) : 'locked';
           return (
             <li key={stage} className="flex">
               <button
                 type="button"
-                disabled={state === 'locked' || state === 'skipped'}
+                disabled={state === 'locked'}
                 aria-current={state === 'current' ? 'step' : undefined}
                 aria-pressed={state === 'done' ? inspected === stage : undefined}
                 title={describe(stage, state)}
@@ -195,8 +190,6 @@ interface CanvasHeaderProps {
   mission: MissionSession | null;
   missionLabel: string | null;
   onOpenWorkspace: () => void;
-  /** The mission's runs, or null while they load. */
-  runs: AgentRun[] | null;
   inspectedStage: LifecycleStage | null;
   /** Null goes back to the current stage. */
   onInspectStage: (stage: LifecycleStage | null) => void;
@@ -212,7 +205,6 @@ export function CanvasHeader({
   mission,
   missionLabel,
   onOpenWorkspace,
-  runs,
   inspectedStage,
   onInspectStage,
   telemetry,
@@ -231,7 +223,7 @@ export function CanvasHeader({
           missionLabel={missionLabel}
           onOpenWorkspace={onOpenWorkspace}
         />
-        <StagePill mission={mission} runs={runs} inspected={inspectedStage} onInspect={onInspectStage} />
+        <StagePill mission={mission} inspected={inspectedStage} onInspect={onInspectStage} />
         <div className="flex items-center justify-end gap-3">
           <TelemetryPill
             telemetry={telemetry}

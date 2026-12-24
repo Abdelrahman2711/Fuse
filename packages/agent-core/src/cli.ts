@@ -75,9 +75,9 @@ export interface ToolOptions {
  */
 export function runTool(command: string, args: string[], options: ToolOptions): Promise<number | null> {
   const { cwd, env, signal, input, onOutput } = options;
-  // Windows cannot start a .cmd file without a shell. Callers pass only fixed arguments, never user text.
+  // Windows cannot start a .cmd file without a shell. Callers pass only plain arguments, never the text of a prompt.
   const shell = isWindows && !command.toLowerCase().endsWith('.exe');
-  const [file, fileArgs] = shell ? [[`"${command}"`, ...args].join(' '), []] : [command, args];
+  const [file, fileArgs] = shell ? [[`"${command}"`, ...args.map((argument) => argument || '""')].join(' '), []] : [command, args];
   return new Promise((resolve, reject) => {
     const child = spawn(file, fileArgs, {
       cwd,

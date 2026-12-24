@@ -7,17 +7,23 @@ import {
   type FuseAuthApi,
   type FuseIpcApi,
   type HardwareProfile,
-  type IntakeQuestion,
   LIFECYCLE_STAGES,
+  type LocalBuildModel,
   type LocalEngineStatus,
   MISSION_MESSAGE_MAX_LENGTH,
-  MISSION_TITLE_MAX_LENGTH,
+  type MentorMessage,
+  type MentorSession,
   type MissionEvent,
   type MissionExecution,
   type MissionSession,
+  type MissionSpec,
+  SPEC_CHECKPOINTS,
+  type SpecCheckpointId,
   type TelemetrySnapshot,
   type VerifyResult,
   type Workspace,
+  isReadyToLock,
+  isStageSpecified,
   stageBlocker,
 } from '@fuse/shared';
 import type { MockHardwarePreset } from '../lib/fuseClient.ts';
@@ -114,6 +120,15 @@ function buildHardwareProfile(preset: MockHardwarePreset): HardwareProfile {
   };
 }
 
+const buildModel = (freeGiB: number, installed: boolean): LocalBuildModel => ({
+  modelId: 'qwen3.5:4b',
+  sizeBytes: Math.round(3.1 * GiB),
+  contextTokens: 16384,
+  requiredBytes: Math.round(6.6 * GiB),
+  freeBytes: freeGiB * GiB,
+  installed,
+});
+
 function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
   if (preset === 'nvidia-rtx') {
     return {
@@ -132,6 +147,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
         modelSizeBytes: Math.round(17.5 * GiB),
         contextCapTokens: 32768,
       },
+      buildModel: buildModel(18.4, false),
     };
   }
 
@@ -152,6 +168,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
         modelSizeBytes: null,
         contextCapTokens: null,
       },
+      buildModel: buildModel(2.3, false),
     };
   }
 
@@ -182,20 +199,9 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
       modelSizeBytes: Math.round(4.7 * GiB),
       contextCapTokens: 8192,
     },
+    buildModel: buildModel(7.2, true),
   };
 }
-
-const SAMPLE_PLAN = `## Goal
-Keep the hardware scan under one second, and share one scan between callers.
-
-## Changes
-1. \`packages/agent-core/src/scan.ts\`: hold the running scan, and return it to every caller
-2. \`packages/agent-core/src/scan.test.ts\`: cover two callers at once
-   - one probe runs
-   - both callers get the same profile
-
-## Risks
-**Stale data.** The scan is dropped as soon as it settles, so the next caller measures again.`;
 
 const SAMPLE_PATCH = `diff --git a/packages/agent-core/src/scan.ts b/packages/agent-core/src/scan.ts
 index 1f0c3aa..9d1e2b4 100644
@@ -228,62 +234,57 @@ const SAMPLE_FILES: FileDiffSummary[] = [
   },
 ];
 
-/** What an agent sends, in order, for a plan and for a build. */
-const SAMPLE_STEPS: Record<'read' | 'edit', Pick<AgentStreamEvent, 'type' | 'content' | 'filePath'>[]> = {
-  read: [
-    { type: 'status', content: 'Working with claude-opus-5-6' },
-    { type: 'tool_use', content: 'Read', filePath: 'packages/agent-core/src/scan.ts' },
-    { type: 'tool_use', content: 'Grep rescan' },
-    ...(SAMPLE_PLAN.match(/[\s\S]{1,24}/g) ?? []).map((content) => ({ type: 'text' as const, content })),
-  ],
-  edit: [
-    { type: 'status', content: 'Working with claude-opus-5-6' },
-    { type: 'tool_use', content: 'Read', filePath: 'packages/agent-core/src/scan.ts' },
-    { type: 'tool_use', content: 'Edit', filePath: 'packages/agent-core/src/scan.ts' },
-    { type: 'diff', content: SAMPLE_PATCH, filePath: 'packages/agent-core/src/scan.ts' },
-    { type: 'tool_use', content: 'node --test packages/agent-core/src/scan.test.ts' },
-    { type: 'terminal', content: '✔ two callers share one scan (2.1 ms)\nℹ pass 1\nℹ fail 0' },
-    { type: 'text', content: 'Callers now share one scan. The test covers two at once.' },
-  ],
-};
-
-const SAMPLE_QUESTIONS: IntakeQuestion[] = [
-  {
-    id: 'callers',
-    title: 'Which callers should share the scan?',
-    subtitle: 'The drawer and the engine picker both start one today',
-    selectionType: 'multiple',
-    options: [
-      { value: 'drawer', label: 'The hardware drawer' },
-      { value: 'engine', label: 'The engine picker' },
-      { value: 'cli', label: 'The fuse inspect command' },
-    ],
-    allowCustomInput: true,
-  },
-  {
-    id: 'stale',
-    title: 'How old may a scan be before Fuse measures again?',
-    subtitle: null,
-    selectionType: 'single',
-    options: [
-      { value: 'never', label: 'Never reuse one, only share a running scan' },
-      { value: 'minute', label: 'One minute' },
-      { value: 'session', label: 'Until Fuse restarts' },
-    ],
-    allowCustomInput: true,
-  },
-  {
-    id: 'failure',
-    title: 'What should callers get when the shared scan fails?',
-    subtitle: null,
-    selectionType: 'single',
-    options: [
-      { value: 'error', label: 'The same error for every caller' },
-      { value: 'last', label: 'The last good scan' },
-    ],
-    allowCustomInput: true,
-  },
+/** What an engine sends during a build, in order. */
+const SAMPLE_STEPS: Pick<AgentStreamEvent, 'type' | 'content' | 'filePath'>[] = [
+  { type: 'status', content: 'Working with claude-opus-5-6' },
+  { type: 'tool_use', content: 'Read', filePath: 'packages/agent-core/src/scan.ts' },
+  { type: 'tool_use', content: 'Edit', filePath: 'packages/agent-core/src/scan.ts' },
+  { type: 'diff', content: SAMPLE_PATCH, filePath: 'packages/agent-core/src/scan.ts' },
+  { type: 'tool_use', content: 'node --test packages/agent-core/src/scan.test.ts' },
+  { type: 'terminal', content: '✔ two callers share one scan (2.1 ms)\nℹ pass 1\nℹ fail 0' },
+  { type: 'text', content: 'Callers now share one scan. The test covers two at once.' },
 ];
+
+const mapCheckpoints = <T>(value: (id: SpecCheckpointId) => T) =>
+  Object.fromEntries(SPEC_CHECKPOINTS.map(({ id }) => [id, value(id)])) as Record<SpecCheckpointId, T>;
+
+function sampleSpec(missionId: string, title: string, idea: string): MissionSpec {
+  return {
+    missionId,
+    title,
+    idea,
+    checkpoints: mapCheckpoints(() => ({ decisions: [], completedAt: null })),
+    currentCheckpoint: 'problem',
+    mustHaves: [],
+    cutList: [],
+    milestones: [],
+    lockedAt: null,
+  };
+}
+
+/** Completes the open checkpoint with the user's own words. */
+function answerCheckpoint(spec: MissionSpec, text: string): MissionSpec {
+  const id = spec.currentCheckpoint;
+  if (id === 'review') return spec;
+  const checkpoints = { ...spec.checkpoints, [id]: { decisions: [text], completedAt: Date.now() } };
+  const next = SPEC_CHECKPOINTS.find((checkpoint) => checkpoints[checkpoint.id].completedAt === null);
+  return { ...spec, checkpoints, currentCheckpoint: next?.id ?? 'review' };
+}
+
+const sampleMarkdown = (spec: MissionSpec) =>
+  [
+    `# ${spec.title}`,
+    spec.idea,
+    ...SPEC_CHECKPOINTS.flatMap(({ id, title }, index) => [
+      `## ${index + 1}. ${title}`,
+      spec.checkpoints[id].decisions.map((decision) => `- ${decision}`).join('\n') || 'Open',
+    ]),
+  ].join('\n\n');
+
+const sampleQuestion = (id: SpecCheckpointId) => {
+  const checkpoint = SPEC_CHECKPOINTS.find((known) => known.id === id);
+  return `**${checkpoint?.title}**\n\nThis step needs: ${checkpoint?.goal.toLowerCase()}. What do you have in mind?`;
+};
 
 const SAMPLE_USER = {
   id: 'sample-user',
@@ -331,10 +332,6 @@ function createMockAuth(): FuseAuthApi {
 
 type NewEvent<E = MissionEvent> = E extends MissionEvent ? Omit<E, 'id' | 'missionId'> : never;
 
-const notReady = async (): Promise<never> => {
-  throw new Error('This part of Fuse is not ready yet.');
-};
-
 export function createMockFuseApi(): FuseIpcApi {
   const now = Date.now();
   let workspaces: Workspace[] = [
@@ -360,7 +357,7 @@ export function createMockFuseApi(): FuseIpcApi {
       title: 'Calibrate Intel Iris Xe context caps',
       workspacePath: 'C:/dev/fuse',
       worktreePath: null,
-      stage: 'spec',
+      stage: 'plan',
       status: 'paused',
       createdAt: now - 1000 * 60 * 240,
       updatedAt: now - 1000 * 60 * 52,
@@ -424,59 +421,77 @@ export function createMockFuseApi(): FuseIpcApi {
     ],
   ]);
 
-  const makeExecution = (missionId: string, minutesAgo: number | null, built: boolean): MissionExecution => {
-    const runs: AgentRun[] = [];
-    const events: AgentStreamEvent[] = [];
-    if (minutesAgo !== null) {
-      const startedAt = now - 1000 * 60 * minutesAgo;
-      runs.push({
-        id: `${missionId}-plan`,
-        missionId,
-        runnerId: 'claude',
-        stage: 'plan',
-        status: 'succeeded',
-        startedAt,
-        endedAt: startedAt + 84_000,
-      });
-      for (const step of SAMPLE_STEPS.read) {
-        events.push({ ...step, missionId, runId: `${missionId}-plan`, runnerId: 'claude', timestamp: startedAt });
-      }
-    }
-    return {
-      missionId,
-      spec: null,
+  const worktreeOf = (missionId: string) => ({
+    missionId,
+    branchName: 'fuse/share-one-hardware-scan',
+    worktreePath: `C:/dev/fuse/.fuse-worktrees/mission-${missionId}`,
+    baseBranch: 'main',
+    dirtyFilesCount: SAMPLE_FILES.length,
+  });
+  const executions = new Map<string, MissionExecution>();
+  const talks = new Map<string, Omit<MentorSession, 'mission' | 'spec' | 'markdown'>>();
+  /** The mentor's reply that is on its way, by mission. */
+  const cancelledTurns = new Set<string>();
+
+  function say(missionId: string, message: Omit<MentorMessage, 'id' | 'createdAt'>): void {
+    talks.get(missionId)?.messages.push({ ...message, id: nextEventId++, createdAt: Date.now() });
+  }
+
+  function openTalk({ id, title }: MissionSession, idea: string): void {
+    const spec = sampleSpec(id, title, idea);
+    executions.set(id, {
+      missionId: id,
+      spec,
       buildEngine: null,
-      runs,
-      events,
-      plan: minutesAgo === null ? null : SAMPLE_PLAN,
-      worktree:
-        minutesAgo === null
-          ? null
-          : {
-              missionId,
-              branchName: 'fuse/share-one-hardware-scan',
-              worktreePath: `C:/dev/fuse/.fuse-worktrees/mission-${missionId}`,
-              baseBranch: 'main',
-              dirtyFilesCount: built ? SAMPLE_FILES.length : 0,
-            },
-      built,
+      runs: [],
+      events: [],
+      worktree: null,
+      built: false,
       verifyResults: null,
       verified: false,
+    });
+    talks.set(id, { messages: [], engine: null });
+    say(id, { role: 'user', text: idea, checkpointId: 'problem', source: null, fallbackReason: null });
+    say(id, { role: 'mentor', text: sampleQuestion('problem'), checkpointId: 'problem', source: 'guided', fallbackReason: null });
+  }
+
+  for (const mission of missions) {
+    openTalk(mission, mission.title);
+    if (mission.stage === 'plan') continue;
+    const { execution } = requireMission(mission.id);
+    let spec = execution.spec ?? sampleSpec(mission.id, mission.title, mission.title);
+    for (const { goal } of SPEC_CHECKPOINTS) spec = answerCheckpoint(spec, goal);
+    execution.spec = { ...spec, lockedAt: now - 1000 * 60 * 20 };
+    execution.buildEngine = {
+      config: { engine: 'mcp', command: 'claude' },
+      grant: {
+        missionId: mission.id,
+        engine: 'mcp',
+        allowWorkspaceRW: true,
+        allowGitWorktree: true,
+        allowTerminal: true,
+        grantedAt: now - 1000 * 60 * 18,
+      },
     };
-  };
-  const executions = new Map([
-    ['m-1', makeExecution('m-1', 60, false)],
-    ['m-2', makeExecution('m-2', null, false)],
-    ['m-3', makeExecution('m-3', 90, true)],
-  ]);
+    execution.built = mission.stage === 'verify';
+    if (execution.built) execution.worktree = worktreeOf(mission.id);
+  }
+
+  function sessionOf(missionId: string): MentorSession {
+    const { mission, execution } = requireMission(missionId);
+    const talk = talks.get(missionId);
+    if (!execution.spec || !talk) throw new Error('This mission has no spec.');
+    return structuredClone({ mission, spec: execution.spec, markdown: sampleMarkdown(execution.spec), ...talk });
+  }
+
   const runListeners = new Set<(event: AgentStreamEvent) => void>();
   const stopped = new Set<string>();
 
   function requireMission(id: string): { mission: MissionSession; execution: MissionExecution } {
     const mission = missions.find((m) => m.id === id);
     if (!mission) throw new Error('Mission not found.');
-    let execution = executions.get(id);
-    if (!execution) executions.set(id, (execution = makeExecution(id, null, false)));
+    const execution = executions.get(id);
+    if (!execution) throw new Error('Mission not found.');
     return { mission, execution };
   }
 
@@ -497,7 +512,7 @@ export function createMockFuseApi(): FuseIpcApi {
       execution.events.push(event);
       for (const listener of runListeners) listener(event);
     };
-    for (const step of SAMPLE_STEPS[run.stage === 'build' ? 'edit' : 'read']) {
+    for (const step of SAMPLE_STEPS) {
       await delay(step.type === 'text' ? 60 : 500);
       if (stopped.has(run.id)) break;
       emit(step);
@@ -505,8 +520,7 @@ export function createMockFuseApi(): FuseIpcApi {
     const cancelled = stopped.has(run.id);
     run.status = cancelled ? 'cancelled' : 'succeeded';
     run.endedAt = Date.now();
-    if (!cancelled && run.stage === 'build') Object.assign(execution, { built: true, verified: false });
-    else if (!cancelled) execution.plan = SAMPLE_PLAN;
+    if (!cancelled) Object.assign(execution, { built: true, verified: false });
     emit({ type: 'done', content: cancelled ? 'Stopped' : '' });
   }
 
@@ -546,9 +560,8 @@ export function createMockFuseApi(): FuseIpcApi {
     missions = missions.filter((mission) => mission.id !== id);
     eventsByMission.delete(id);
     executions.delete(id);
+    talks.delete(id);
   }
-
-  let askCount = 0;
 
   return {
     auth: createMockAuth(),
@@ -592,27 +605,117 @@ export function createMockFuseApi(): FuseIpcApi {
       return [...workspaces];
     },
 
-    async askIntakeQuestions({ idea }) {
-      const count = ++askCount;
-      await delay(2500);
-      if (count !== askCount) throw new Error('The questions were cancelled.');
-      // An idea with "offline" in it shows what happens without an agent.
-      return idea.includes('offline')
-        ? { questions: SAMPLE_QUESTIONS, fallbackReason: 'Claude is not signed in. Run "claude" in a terminal, sign in, then try again.' }
-        : { questions: SAMPLE_QUESTIONS, fallbackReason: null };
+    async startMentor({ title, idea, workspacePath }) {
+      await delay(140);
+      const timestamp = Date.now();
+      const mission: MissionSession = {
+        id: `m-${timestamp}`,
+        title,
+        workspacePath,
+        worktreePath: null,
+        stage: 'plan',
+        status: 'active',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      missions = [mission, ...missions];
+      addEvent(mission.id, { kind: 'created', createdAt: timestamp });
+      openTalk(mission, idea);
+      return sessionOf(mission.id);
     },
-    async cancelIntakeQuestions() {
-      askCount += 1;
+    async getMentorSession(missionId) {
+      await delay(80);
+      return sessionOf(missionId);
     },
-    startMentor: notReady,
-    getMentorSession: notReady,
-    sendMentorMessage: notReady,
-    cancelMentorTurn: notReady,
-    setMentorEngine: notReady,
-    lockSpec: notReady,
-    grantEnginePermission: notReady,
-    checkOpenCode: notReady,
-    sendDirectorOrder: notReady,
+    async sendMentorMessage({ missionId, text }) {
+      const { spec, engine } = sessionOf(missionId);
+      cancelledTurns.delete(missionId);
+      await delay(engine ? 2500 : 80);
+      if (cancelledTurns.has(missionId)) throw new Error('The message was cancelled.');
+      const { mission, execution } = requireMission(missionId);
+      const next = answerCheckpoint(spec, text);
+      execution.spec = next;
+      say(missionId, { role: 'user', text, checkpointId: spec.currentCheckpoint, source: null, fallbackReason: null });
+      // A message with "offline" in it shows what happens when the linked engine fails.
+      const failed = engine !== null && text.includes('offline');
+      say(missionId, {
+        role: 'mentor',
+        text:
+          next.currentCheckpoint === 'review'
+            ? 'Every checkpoint is done. Read the whole spec, then lock it, or tell me what to correct.'
+            : sampleQuestion(next.currentCheckpoint),
+        checkpointId: next.currentCheckpoint,
+        source: engine && !failed ? engine : 'guided',
+        fallbackReason: failed ? 'Claude is not signed in. Run "claude" in a terminal and sign in.' : null,
+      });
+      const stage = isStageSpecified(next, 'plan') ? 'spec' : 'plan';
+      if (stage !== mission.stage) {
+        addEvent(missionId, { kind: 'stage-changed', from: mission.stage, to: stage, createdAt: Date.now() });
+        updateMission(missionId, { stage });
+      }
+      return sessionOf(missionId);
+    },
+    async cancelMentorTurn(missionId) {
+      cancelledTurns.add(missionId);
+    },
+    async setMentorEngine({ missionId, config }) {
+      await delay(200);
+      const talk = talks.get(missionId);
+      if (talk) talk.engine = config?.engine ?? null;
+      return sessionOf(missionId);
+    },
+    async lockSpec(missionId) {
+      await delay(200);
+      const { spec } = sessionOf(missionId);
+      if (!isReadyToLock(spec)) throw new Error('Finish every checkpoint first.');
+      requireMission(missionId).execution.spec = { ...spec, lockedAt: Date.now() };
+      addEvent(missionId, { kind: 'spec-locked', createdAt: Date.now() });
+      return sessionOf(missionId);
+    },
+    async grantEnginePermission({ missionId, config, permissions }) {
+      await delay(400);
+      const { mission, execution } = requireMission(missionId);
+      if (config.engine === 'mcp' && config.command.startsWith('missing')) throw new Error(`"${config.command}" is not on PATH.`);
+      const grant = { ...permissions, missionId, engine: config.engine, grantedAt: Date.now() };
+      execution.buildEngine = { config, grant };
+      addEvent(missionId, { kind: 'engine-granted', grant, createdAt: Date.now() });
+      if (mission.stage !== 'spec') return mission;
+      addEvent(missionId, { kind: 'stage-changed', from: 'spec', to: 'build', createdAt: Date.now() });
+      return updateMission(missionId, { stage: 'build' });
+    },
+    async checkOpenCode() {
+      await delay(300);
+      const installed = activePreset !== 'cpu-only';
+      return { installed, path: installed ? 'C:/Users/mira/AppData/Roaming/npm/opencode.cmd' : null };
+    },
+    async sendDirectorOrder({ missionId, order }) {
+      await delay(400);
+      const { execution } = requireMission(missionId);
+      const engine = execution.buildEngine?.config.engine;
+      if (!engine) throw new Error('Choose a build engine first.');
+      const startedAt = Date.now();
+      const run: AgentRun = {
+        id: `run-${startedAt}`,
+        missionId,
+        runnerId: engine === 'mcp' ? 'claude' : engine === 'managed-api' ? 'cli' : engine,
+        stage: 'build',
+        status: 'running',
+        startedAt,
+        endedAt: null,
+      };
+      const dispatch = {
+        order,
+        summary: 'Asks the engine to share one hardware scan between callers, and to cover it with a test.',
+        enginePrompt: `You are the builder for this mission.\n\n## Order\n${order}\n\n## Locked spec\n${execution.spec ? sampleMarkdown(execution.spec) : ''}`,
+        engine,
+      };
+      addEvent(missionId, { kind: 'order', runId: run.id, dispatch, createdAt: startedAt });
+      execution.runs.push(run);
+      execution.worktree ??= worktreeOf(missionId);
+      updateMission(missionId, { worktreePath: execution.worktree.worktreePath });
+      void play(run, execution);
+      return { dispatched: true, dispatch, run: { ...run } };
+    },
     async deleteMission(missionId) {
       await delay(400);
       requireMission(missionId);
@@ -623,35 +726,6 @@ export function createMockFuseApi(): FuseIpcApi {
     async listMissions() {
       await delay(100);
       return [...missions].sort((a, b) => b.updatedAt - a.updatedAt);
-    },
-
-    async createMission(input) {
-      await delay(140);
-      const title = input.title.trim();
-      if (!title) throw new Error('Mission title cannot be empty.');
-      if (title.length > MISSION_TITLE_MAX_LENGTH) {
-        throw new Error(
-          `Mission title exceeds ${MISSION_TITLE_MAX_LENGTH} characters.`,
-        );
-      }
-      const ws = workspaces.find((item) => item.path === input.workspacePath);
-      if (!ws) throw new Error('Select a valid workspace.');
-
-      const timestamp = Date.now();
-      const mission: MissionSession = {
-        id: `m-${timestamp}`,
-        title,
-        workspacePath: ws.path,
-        worktreePath: null,
-        stage: 'plan',
-        status: 'active',
-        createdAt: timestamp,
-        updatedAt: timestamp,
-      };
-      missions = [mission, ...missions];
-      addEvent(mission.id, { kind: 'created', createdAt: timestamp });
-      addEvent(mission.id, { kind: 'brief', brief: input.brief, createdAt: timestamp });
-      return mission;
     },
 
     async updateMissionStage(input) {
@@ -737,6 +811,15 @@ export function createMockFuseApi(): FuseIpcApi {
           parentId: null,
         },
         {
+          id: 'opencode',
+          name: 'OpenCode',
+          provider: 'opencode',
+          model: null,
+          status: activePreset === 'cpu-only' ? 'offline' : 'idle',
+          missionId: null,
+          parentId: null,
+        },
+        {
           id: 'antigravity',
           name: 'Antigravity',
           provider: 'antigravity',
@@ -771,33 +854,6 @@ export function createMockFuseApi(): FuseIpcApi {
       await delay(80);
       return structuredClone(requireMission(missionId).execution);
     },
-    async startRun(missionId, runnerId, prompt) {
-      await delay(400);
-      const { mission, execution } = requireMission(missionId);
-      if (runnerId === 'local-brain' && activePreset === 'cpu-only') {
-        const message = 'qwen3.5:4b needs 5.1 GB of free RAM and this PC has 2.3 GB. Close some apps and try again';
-        return {
-          started: false,
-          warning: { modelId: 'qwen3.5:4b', requiredBytes: 5.1 * GiB, availableBytes: 2.3 * GiB, message },
-        };
-      }
-      const startedAt = Date.now();
-      const run: AgentRun = {
-        id: `run-${startedAt}`,
-        missionId,
-        runnerId,
-        stage: mission.stage,
-        status: 'running',
-        startedAt,
-        endedAt: null,
-      };
-      addEvent(missionId, { kind: 'message', text: prompt, createdAt: startedAt });
-      execution.runs.push(run);
-      execution.worktree ??= makeExecution(missionId, 0, false).worktree;
-      updateMission(missionId, { worktreePath: execution.worktree?.worktreePath ?? null });
-      void play(run, execution);
-      return { started: true, run: { ...run } };
-    },
     async cancelRun(runId) {
       stopped.add(runId);
       await delay(700);
@@ -808,8 +864,8 @@ export function createMockFuseApi(): FuseIpcApi {
     },
     async getDiff(missionId) {
       await delay(80);
-      const { worktree, built } = requireMission(missionId).execution;
-      return worktree && built ? SAMPLE_FILES : [];
+      const { worktree, built, events } = requireMission(missionId).execution;
+      return worktree && (built || events.some(({ type }) => type === 'diff')) ? SAMPLE_FILES : [];
     },
     async commitAndMerge(missionId) {
       await delay(700);
@@ -825,7 +881,7 @@ export function createMockFuseApi(): FuseIpcApi {
       const branchName = execution.worktree?.branchName ?? '';
       Object.assign(execution, { worktree: null, built: false, verified: false, verifyResults: null });
       addEvent(missionId, { kind: 'discarded', branchName, createdAt: Date.now() });
-      return updateMission(missionId, { stage: 'plan', worktreePath: null });
+      return updateMission(missionId, { stage: 'build', worktreePath: null });
     },
     async runVerify(missionId) {
       await delay(1500);

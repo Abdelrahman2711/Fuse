@@ -1,51 +1,49 @@
 import { existsSync } from 'node:fs';
 import {
   type AgentRunner,
-  buildIntakePrompt,
-  buildPrompt,
   createWorktree,
   describeWorktree,
+  directOrder,
   findChecks,
   getDiff,
   hasUncommittedChanges,
   listProjectFiles,
   mergeWorktree,
-  parseIntakeQuestions,
   removeWorktree,
   runChecks,
   snapshotWorktree,
-  STANDARD_INTAKE_QUESTIONS,
   type WorktreeRecord,
   worktreeDirectory,
 } from '@fuse/agent-core';
 import {
   type AgentRunnerId,
   type AgentStreamEvent,
-  type AskIntakeQuestionsInput,
+  type DirectorDispatchResult,
+  type EngineConfig,
   type FileDiffSummary,
-  type IntakeQuestions,
+  type GrantEnginePermissionInput,
   type LifecycleStage,
   MISSION_MESSAGE_MAX_LENGTH,
   type MissionExecution,
   type MissionSession,
+  type SendDirectorOrderInput,
   STAGE_LABELS,
-  type StartRunResult,
   stageBlocker,
   type VerifyResult,
   type WorktreeInfo,
 } from '@fuse/shared';
 import type { Store } from './db/index.ts';
+import { readEngineConfig, requireBuildEngine, requireInstalled } from './engines.ts';
+import { requireText } from './text.ts';
 
 const PROJECT_FILES_MAX = 400;
-/** Long enough for a local model that has to load first. */
-const QUESTIONS_TIMEOUT_MS = 180_000;
 
 interface ExecutionOptions {
   store: Store;
   /** Sends a run event to the page. */
   send(event: AgentStreamEvent): void;
-  /** Rejects with a readable Error when the runner cannot run now. */
-  createRunner(id: AgentRunnerId): Promise<AgentRunner>;
+  /** Rejects with a readable Error when the engine cannot run now. */
+  createRunner(config: EngineConfig): Promise<AgentRunner>;
 }
 
 interface ActiveRun {
@@ -56,14 +54,10 @@ interface ActiveRun {
   ended: Promise<void>;
 }
 
-export function requireText(value: unknown, label: string, maxLength: number): string {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) throw new Error(`${label} cannot be empty.`);
-  if (text.length > maxLength) throw new Error(`${label} cannot be longer than ${maxLength} characters.`);
-  return text;
-}
-
-/** Runs agents, checks, and git for missions, and keeps the stage gates. Knows nothing about Electron. */
+/**
+ * Runs agents, checks, and git for missions, and keeps the stage gates. Knows nothing about Electron.
+ * Nothing here starts a program or reads a project before the user has approved the mission's build engine.
+ */
 export function createExecution({ store, send, createRunner }: ExecutionOptions) {
   const activeRuns = new Map<string, ActiveRun>();
   /** What each mission is busy with. Two things at once could edit or delete the same files. */
@@ -72,8 +66,6 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
   const checks = new Map<string, AbortController>();
   /** Checks and git work in progress, by mission. They must end before Fuse quits. */
   const pending = new Map<string, Promise<unknown>>();
-  /** The agent that writes intake questions now. The page shows one intake at a time. */
-  let asking: { controller: AbortController; ended: Promise<unknown> } | null = null;
 
   store.failInterruptedRuns();
 
@@ -110,6 +102,9 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     return mission;
   }
 
+  /** The engine the user approved for the mission. Rejects without one. */
+  const requireEngine = (missionId: string) => requireBuildEngine(store.getEngine(missionId, 'build'));
+
   /** The mission's worktree, created when there is none yet. */
   async function ensureWorktree(mission: MissionSession): Promise<{ record: WorktreeRecord | null; created: boolean }> {
     const existing = store.getWorktree(mission.id);
@@ -134,18 +129,19 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
   async function getExecution(missionId: string): Promise<MissionExecution> {
     store.getMission(missionId);
     const record = store.getWorktree(missionId);
+    const buildEngine = store.getEngine(missionId, 'build');
+    const unread = record && { ...record, dirtyFilesCount: 0 };
     const [worktree, verified] = await Promise.all([
       // A worktree that was deleted outside Fuse must not keep the mission from opening.
-      record && describeWorktree(record).catch(() => ({ ...record, dirtyFilesCount: 0 })),
-      isVerified(missionId).catch(() => false),
+      record && buildEngine ? describeWorktree(record).catch(() => unread) : unread,
+      buildEngine !== null && isVerified(missionId).catch(() => false),
     ]);
     return {
       missionId,
-      spec: null,
-      buildEngine: null,
+      spec: store.getSpec(missionId)?.spec ?? null,
+      buildEngine,
       runs: store.listRuns(missionId),
       events: store.listRunEvents(missionId),
-      plan: store.getPlan(missionId),
       worktree,
       built: store.getBuild(missionId) !== null,
       verifyResults: store.getVerification(missionId)?.results ?? null,
@@ -183,45 +179,46 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     };
   }
 
-  async function startRun(missionId: string, runnerId: AgentRunnerId, request: string): Promise<StartRunResult> {
-    const prompt = requireText(request, 'The message', MISSION_MESSAGE_MAX_LENGTH);
+  /** Turns an order into a prompt for the approved engine, and starts it. */
+  async function sendOrder({ missionId, order }: SendDirectorOrderInput): Promise<DirectorDispatchResult> {
+    const text = requireText(order, 'The order', MISSION_MESSAGE_MAX_LENGTH);
     const mission = requireOpen(missionId);
-    const { stage } = mission;
-    if (stage === 'verify' || stage === 'ship') {
+    if (mission.stage === 'verify' || mission.stage === 'ship') {
       throw new Error(`Go back to ${STAGE_LABELS.build} to change the code.`);
-    };
-    if (stage === 'build' && runnerId === 'local-brain') {
-      throw new Error('Local Brain can plan but not edit files yet. Pick Claude to build.');
     }
+    const saved = store.getSpec(missionId);
+    if (!saved || saved.spec.lockedAt === null) throw new Error('Lock the spec first.');
+    const { config } = requireEngine(missionId);
     const release = claim(missionId, 'the run ends');
     let started = false;
     try {
-      const runner = await createRunner(runnerId);
+      const runner = await createRunner(config);
       const warning = await runner.preflight();
-      if (warning) return { started: false, warning };
+      if (warning) return { dispatched: false, warning };
 
       const { record, created } = await ensureWorktree(mission);
       const cwd = await workingDirectory(mission, record);
       const leftBehind = created && (await hasUncommittedChanges(mission.workspacePath));
-      const fullPrompt = buildPrompt({
-        stage,
-        title: mission.title,
-        brief: store.getBrief(missionId),
-        request: prompt,
-        plan: store.getPlan(missionId),
-        failedChecks:
-          stage === 'build' ? (store.getVerification(missionId)?.results ?? []).filter(({ passed }) => !passed) : [],
-        projectFiles: runnerId === 'local-brain' ? await listProjectFiles(cwd, PROJECT_FILES_MAX) : null,
+      const [files, changes] = await Promise.all([
+        listProjectFiles(cwd, PROJECT_FILES_MAX),
+        record ? getDiff(record) : [],
+      ]);
+      const dispatch = directOrder({
+        order: text,
+        ...saved,
+        workspace: { files, branch: record?.branchName ?? null, changedFiles: changes.map(({ path }) => path) },
+        engine: config.engine,
+        failedChecks: (store.getVerification(missionId)?.results ?? []).filter(({ passed }) => !passed),
       });
 
-      const run = store.startRun(missionId, runnerId, stage, prompt);
+      const run = store.startRun(missionId, runner.id, dispatch);
       const controller = new AbortController();
       const recorder = createRecorder();
       if (leftBehind) {
         recorder.add({
           missionId,
           runId: run.id,
-          runnerId,
+          runnerId: runner.id,
           type: 'status',
           content: 'Uncommitted changes in the workspace are not part of this mission',
           timestamp: Date.now(),
@@ -231,69 +228,52 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
         .run({
           missionId,
           runId: run.id,
-          prompt: fullPrompt,
+          prompt: dispatch.enginePrompt,
           cwd,
-          access: stage === 'build' ? 'edit' : 'read',
+          access: 'edit',
           signal: controller.signal,
           emit: recorder.add,
         })
-        .then(({ status, text }) => {
-          store.finishRun(run.id, status, text);
+        .then(({ status, text: answer }) => {
+          store.finishRun(run.id, status, answer);
           activeRuns.delete(run.id);
           release();
           // Sent last, so that the page finds the ended run when it asks.
           const last = recorder.finish();
           if (last) send(last);
         });
-      activeRuns.set(run.id, { missionId, runnerId, controller, ended });
+      activeRuns.set(run.id, { missionId, runnerId: runner.id, controller, ended });
       started = true;
-      return { started: true, run };
+      return { dispatched: true, dispatch, run };
     } finally {
       if (!started) release();
     }
   }
 
-  /** Never rejects: whatever goes wrong becomes the reason for the standard questions. */
-  async function askAgent(
-    runnerId: AgentRunnerId,
-    idea: string,
-    cwd: string,
-    cancelled: AbortSignal,
-  ): Promise<IntakeQuestions> {
-    const useStandard = (fallbackReason: string) => ({ questions: STANDARD_INTAKE_QUESTIONS, fallbackReason });
-    try {
-      const runner = await createRunner(runnerId);
-      const warning = await runner.preflight();
-      if (warning) return useStandard(warning.message);
-      const prompt = buildIntakePrompt(idea, await listProjectFiles(cwd, PROJECT_FILES_MAX));
-      const timeout = AbortSignal.timeout(QUESTIONS_TIMEOUT_MS);
-      let failure = '';
-      const { status, text } = await runner.run({
-        missionId: '',
-        runId: '',
-        prompt,
-        cwd,
-        access: 'read',
-        signal: AbortSignal.any([cancelled, timeout]),
-        // No mission exists yet, so nothing is recorded or shown.
-        emit(event) {
-          if (event.type === 'error') failure = event.content;
-        },
-      });
-      if (timeout.aborted) return useStandard('The agent took too long to answer.');
-      if (status !== 'succeeded') return useStandard(failure);
-      const questions = parseIntakeQuestions(text);
-      return questions
-        ? { questions, fallbackReason: null }
-        : useStandard('The agent answered in a form that Fuse cannot read.');
-    } catch (error) {
-      return useStandard(error instanceof Error ? error.message : String(error));
-    }
-  }
-
   return {
     getExecution,
-    startRun,
+    sendOrder,
+
+    /** Records the user's approval of a build engine. The page offers it, and only the user can give it. */
+    async grantEngine({ missionId, config, permissions }: GrantEnginePermissionInput): Promise<MissionSession> {
+      const mission = requireOpen(missionId);
+      if (store.getSpec(missionId)?.spec.lockedAt == null) throw new Error('Lock the spec first.');
+      if (mission.stage === 'ship') throw new Error(`Go back to ${STAGE_LABELS.verify} to change the engine.`);
+      const known = readEngineConfig(config);
+      const allowed = {
+        allowWorkspaceRW: permissions?.allowWorkspaceRW === true,
+        allowGitWorktree: permissions?.allowGitWorktree === true,
+        allowTerminal: permissions?.allowTerminal === true,
+      };
+      if (!allowed.allowWorkspaceRW || !allowed.allowGitWorktree || !allowed.allowTerminal) {
+        throw new Error('A build needs all three permissions.');
+      }
+      return exclusively(missionId, 'the engine is connected', async () => {
+        await requireInstalled(known);
+        store.grantEngine(missionId, 'build', known, allowed);
+        return store.getMission(missionId);
+      });
+    },
 
     async cancelRun(runId: string): Promise<void> {
       const active = activeRuns.get(runId);
@@ -306,25 +286,6 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
       return [...activeRuns.values()].find((run) => run.runnerId === runnerId)?.missionId ?? null;
     },
 
-    async askQuestions({ idea, workspacePath, runnerId }: AskIntakeQuestionsInput): Promise<IntakeQuestions> {
-      const text = requireText(idea, 'The idea', MISSION_MESSAGE_MAX_LENGTH);
-      if (!store.listWorkspaces().some(({ path }) => path === workspacePath)) {
-        throw new Error('Add this folder as a workspace first.');
-      }
-      asking?.controller.abort();
-      const controller = new AbortController();
-      const answering = askAgent(runnerId, text, workspacePath, controller.signal);
-      asking = { controller, ended: answering };
-      const result = await answering;
-      if (controller.signal.aborted) throw new Error('The questions were cancelled.');
-      return result;
-    },
-
-    async cancelQuestions(): Promise<void> {
-      asking?.controller.abort();
-      await asking?.ended;
-    },
-
     async updateStage(missionId: string, stage: LifecycleStage): Promise<MissionSession> {
       const mission = requireOpen(missionId);
       if (mission.stage === stage) return mission;
@@ -335,6 +296,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
 
     async createWorktree(missionId: string): Promise<WorktreeInfo | null> {
       const mission = requireOpen(missionId);
+      requireEngine(missionId);
       return exclusively(missionId, 'the worktree is ready', async () => {
         const { record } = await ensureWorktree(mission);
         return record && describeWorktree(record);
@@ -344,11 +306,12 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     async getDiff(missionId: string): Promise<FileDiffSummary[]> {
       store.getMission(missionId);
       const record = store.getWorktree(missionId);
-      return record ? getDiff(record) : [];
+      return record && store.getEngine(missionId, 'build') ? getDiff(record) : [];
     },
 
     async runVerify(missionId: string): Promise<VerifyResult[]> {
       const mission = requireOpen(missionId);
+      requireEngine(missionId);
       if (!store.getBuild(missionId)) throw new Error('Needs a finished build first.');
       return exclusively(missionId, 'the checks end', async () => {
         const record = store.getWorktree(missionId);
@@ -380,6 +343,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
       const text = requireText(message, 'The commit message', MISSION_MESSAGE_MAX_LENGTH);
       const mission = requireOpen(missionId);
       return exclusively(missionId, 'the merge ends', async () => {
+        requireEngine(missionId);
         if (mission.stage !== 'ship') throw new Error(`Move the mission to ${STAGE_LABELS.ship} first.`);
         if (!(await isVerified(missionId))) throw new Error('Files changed after the checks passed. Run the checks again.');
         const record = store.getWorktree(missionId);
@@ -431,10 +395,9 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     /** Ends every run and check, and lets git finish what it started. Call it before Fuse quits. */
     async shutdown(): Promise<void> {
       for (const controller of checks.values()) controller.abort();
-      asking?.controller.abort();
       const runs = [...activeRuns.values()];
       for (const { controller } of runs) controller.abort();
-      await Promise.allSettled([...runs.map(({ ended }) => ended), ...pending.values(), asking?.ended]);
+      await Promise.allSettled([...runs.map(({ ended }) => ended), ...pending.values()]);
     },
   };
 }

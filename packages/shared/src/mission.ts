@@ -1,6 +1,5 @@
 import type { DirectorDispatch } from './director.ts';
 import type { EnginePermissionGrant } from './engine.ts';
-import type { MissionBrief } from './intake.ts';
 
 export const LIFECYCLE_STAGES = ['plan', 'spec', 'build', 'verify', 'ship'] as const;
 
@@ -44,8 +43,25 @@ export interface Workspace {
   path: string;
   /** Folder name, for display. */
   name: string;
-  /** The checked-out git branch. Null outside a repository and on a detached HEAD. */
+  /** The checked-out git branch. Null outside a repository, on a detached HEAD, and until an engine is approved here. */
   branch: string | null;
+}
+
+/** An answer to one of the questions that Fuse asked before it had the mentor. */
+export interface IntakeAnswer {
+  questionId: string;
+  question: string;
+  /** Labels of the chosen options. */
+  selected: string[];
+  /** The user's own words, or null. */
+  custom: string | null;
+}
+
+/** What a mission from before Fuse had specs started from. */
+export interface MissionBrief {
+  idea: string;
+  /** Skipped questions are left out. */
+  answers: IntakeAnswer[];
 }
 
 interface MissionEventBase {
@@ -58,6 +74,7 @@ interface MissionEventBase {
 export type MissionEvent = MissionEventBase &
   (
     | { kind: 'created' }
+    /** Only in missions from before Fuse had specs. */
     | { kind: 'brief'; brief: MissionBrief }
     | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
     | { kind: 'message'; text: string }
@@ -71,14 +88,6 @@ export type MissionEvent = MissionEventBase &
 
 export const MISSION_TITLE_MAX_LENGTH = 200;
 export const MISSION_MESSAGE_MAX_LENGTH = 20_000;
-
-export interface CreateMissionInput {
-  /** 1 to `MISSION_TITLE_MAX_LENGTH` characters after trimming. */
-  title: string;
-  /** Must be the path of a known `Workspace`. */
-  workspacePath: string;
-  brief: MissionBrief;
-}
 
 export interface UpdateMissionStageInput {
   missionId: string;

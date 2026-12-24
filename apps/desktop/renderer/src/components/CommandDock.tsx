@@ -1,21 +1,20 @@
 import { MISSION_MESSAGE_MAX_LENGTH, type MissionSession } from '@fuse/shared';
 import { ArrowUp, GitBranch, Square } from 'lucide-react';
 import { type KeyboardEvent, useState } from 'react';
-import type { Runner } from '../lib/runners.ts';
 import { COLUMN } from './CenterCanvas.tsx';
-import { AgentSelect } from './PillSelect.tsx';
+import { StatusDot } from './StatusDot.tsx';
 
 interface CommandDockProps {
   mission: MissionSession | null;
-  runners: Runner[];
-  /** The agent that takes the message, or null when none can. */
-  runner: Runner | null;
-  onChooseRunner: (runnerId: string) => void;
+  /** The approved engine when Send gives the Director an order. Null when Send does something else. */
+  engine: string | null;
+  /** Opens the engine gate again. */
+  onChangeEngine: () => void;
   /** The branch the mission works on, or null when there is none to show. */
   branch: string | null;
   /** What Send does now, for example "Saves a note". */
   hint: string;
-  /** The idea typed before a mission exists. The intake continues with it. */
+  /** The idea typed before a mission exists. The idea screen continues with it. */
   startDraft: string;
   onChangeStartDraft: (text: string) => void;
   onStartMission: () => void;
@@ -23,7 +22,7 @@ interface CommandDockProps {
   onSend: (text: string) => Promise<boolean>;
   /** True while an action on this mission is not finished. */
   busy: boolean;
-  /** True while an agent works on this mission. Send becomes Stop. */
+  /** True while the engine works on this mission. Send becomes Stop. */
   running: boolean;
   stopping: boolean;
   onStop: () => void;
@@ -31,9 +30,8 @@ interface CommandDockProps {
 
 export function CommandDock({
   mission,
-  runners,
-  runner,
-  onChooseRunner,
+  engine,
+  onChangeEngine,
   branch,
   hint,
   startDraft,
@@ -99,18 +97,22 @@ export function CommandDock({
           onKeyDown={handleKeyDown}
           onChange={(event) => changeDraft(event.target.value)}
           placeholder={
-            runner ? `Describe a mission or ask ${runner.name}...` : mission ? 'Add a note...' : 'Describe a mission...'
+            engine ? 'Tell the Director what to build or change' : mission ? 'Add a note' : 'Describe a mission'
           }
           className="block field-sizing-content max-h-48 min-h-14 w-full resize-none px-4 pt-3.5 pb-2 text-base placeholder:text-mute"
         />
         <div className="flex items-center gap-2 p-2">
-          {runner && (
-            <AgentSelect
-              runners={runners}
-              runner={runner}
-              stage={mission?.stage ?? 'plan'}
-              onChange={onChooseRunner}
-            />
+          {engine && (
+            <button
+              type="button"
+              disabled={busy || running}
+              onClick={onChangeEngine}
+              title="Change the build engine"
+              className="pill h-7.5 min-w-0 gap-1 pr-3 pl-1.5 transition-colors hover:border-line-strong hover:text-ink disabled:pointer-events-none"
+            >
+              <StatusDot state={running ? 'active' : 'on'} />
+              <span className="truncate">{engine}</span>
+            </button>
           )}
           {branch !== null && (
             <span className="pill h-7.5 min-w-0 gap-1.5 px-2.5 font-mono" title={`Branch: ${branch}`}>

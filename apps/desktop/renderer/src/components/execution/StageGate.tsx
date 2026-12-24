@@ -1,6 +1,5 @@
 import { type MissionSession, STAGE_LABELS } from '@fuse/shared';
 import { useState } from 'react';
-import type { Runner } from '../../lib/runners.ts';
 import type { MissionActions, MissionActivity, MissionView } from '../../lib/useMission.ts';
 import { COLUMN } from '../CenterCanvas.tsx';
 import { ErrorNote } from '../ErrorNote.tsx';
@@ -17,8 +16,10 @@ interface Gate {
   actions: GateAction[];
 }
 
+const START_ORDER = 'Build everything in the spec, one milestone at a time';
+
 const ACTIVITY_LABELS: Partial<Record<MissionActivity, string>> = {
-  starting: 'Starting the agent',
+  starting: 'The Director is briefing the engine',
   checking: 'Running the checks. This can take a few minutes',
   merging: 'Committing and merging',
   discarding: 'Deleting the worktree',
@@ -31,20 +32,14 @@ interface StageGateProps {
   view: MissionView;
   activity: MissionActivity | null;
   error: string | null;
-  /** Agents work in the workspace folder itself, because it is not a git repository. */
-  worksInFolder: boolean;
-  /** The agent for a plan or spec, or null when none is ready. */
-  planner: Runner | null;
-  /** The agent that can edit files, or null when it is not ready. */
-  builder: Runner | null;
   actions: MissionActions;
 }
 
 /** The step between this stage and the next one: what is done, what is missing, and the button for it. */
 export function StageGate(props: StageGateProps) {
-  const { mission, view, activity, error, worksInFolder, planner, builder, actions } = props;
+  const { mission, view, activity, error, actions } = props;
   const { execution, files, filesError } = view;
-  const { runs, plan, built, worktree, verifyResults, verified } = execution;
+  const { runs, built, worktree, verifyResults, verified } = execution;
   const [message, setMessage] = useState(mission.title);
   const [confirming, setConfirming] = useState(false);
 
@@ -56,49 +51,23 @@ export function StageGate(props: StageGateProps) {
 
     const discard: GateAction[] = worktree ? [{ label: 'Discard', run: () => setConfirming(true) }] : [];
     const check = (label: string): GateAction => ({ label, run: () => void actions.check() });
-    const build = (label: string, prompt: string, move = false): GateAction => ({
-      label,
-      disabled: builder === null,
-      run: () => {
-        if (builder) void actions.run(builder.id, prompt, move ? 'build' : undefined);
-      },
-    });
-    const ask = (label: string, prompt: string, stage?: 'spec'): GateAction[] =>
-      planner ? [{ label, run: () => void actions.run(planner.id, prompt, stage) }] : [];
-    const noBuilder = 'Install Claude Code to build. Local Brain can only plan';
 
     switch (mission.stage) {
+      // The mentor conversation and the engine gate have their own buttons.
       case 'plan':
-      case 'spec': {
-        const isSpec = mission.stage === 'spec';
-        const hasSpec = runs.some((run) => run.stage === 'spec' && run.status === 'succeeded');
-        if (plan === null) {
-          return {
-            text: planner ? `No ${mission.stage} yet` : 'No agent is ready. Install Claude Code or start Ollama',
-            actions: isSpec
-              ? ask('Write the spec', 'Write the spec for this mission')
-              : ask(planner ? `${STAGE_LABELS.plan} with ${planner.name}` : STAGE_LABELS.plan, 'Plan this mission'),
-          };
-        }
-        return {
-          text:
-            builder === null
-              ? noBuilder
-              : worksInFolder
-                ? 'Not a git repository, so the agent edits this folder directly'
-                : `${isSpec && hasSpec ? STAGE_LABELS.spec : STAGE_LABELS.plan} ready. No file changes until you approve it`,
-          actions: [
-            ...(hasSpec ? [] : ask('Write a spec', 'Write the spec for this plan', 'spec')),
-            build(`Approve & ${STAGE_LABELS.build}`, 'Build the approved plan', true),
-          ],
-        };
-      }
+      case 'spec':
+        return null;
       case 'build':
         if (!built) {
-          const tried = runs.at(-1)?.stage === 'build';
+          const tried = runs.length > 0;
           return {
-            text: builder === null ? noBuilder : tried ? 'The build did not finish' : 'Ready to build the approved plan',
-            actions: [...discard, build(tried ? 'Build again' : 'Start build', 'Build the approved plan')],
+            text: tried
+              ? 'The build did not finish'
+              : 'Ready to build the locked spec. Or give the Director your own order',
+            actions: [
+              ...discard,
+              { label: tried ? 'Build again' : 'Start build', run: () => void actions.order(START_ORDER) },
+            ],
           };
         }
         return {
@@ -113,7 +82,13 @@ export function StageGate(props: StageGateProps) {
         if (failed > 0) {
           return {
             text: `${failed} of ${verifyResults.length} checks failed`,
-            actions: [check('Run again'), build(`Fix in ${STAGE_LABELS.build}`, 'Fix the failed checks', true)],
+            actions: [
+              check('Run again'),
+              {
+                label: `Fix in ${STAGE_LABELS.build}`,
+                run: () => void actions.order('Fix the failed checks', 'build'),
+              },
+            ],
           };
         }
         if (!verified) return { text: 'Files changed after the checks', actions: [check('Run checks again')] };

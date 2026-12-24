@@ -9,10 +9,10 @@ export async function readGitBranch(directory: string): Promise<string | null> {
   return output?.split('\n')[0]?.trim() || null;
 }
 
-/** Paths of the files git knows, relative to the directory. Empty outside a repository. */
+/** Paths of the files git does not ignore, relative to the directory. Empty outside a repository. */
 export async function listProjectFiles(directory: string, limit: number): Promise<string[]> {
   const git = await findExecutable('git');
   if (!git) return [];
-  const output = await runCommand(git, ['-C', directory, '-c', 'core.quotepath=false', 'ls-files'], 5000);
+  const output = await runCommand(git, ['-C', directory, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard'], 5000);
   return (output ?? '').split('\n').filter(Boolean).slice(0, limit);
 }

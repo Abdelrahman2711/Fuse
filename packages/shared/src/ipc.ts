@@ -2,20 +2,16 @@ import type { FuseAuthApi, FuseAuthInvokeApi } from './auth.ts';
 import type { DirectorDispatchResult, SendDirectorOrderInput } from './director.ts';
 import type { GrantEnginePermissionInput, OpenCodeStatus, SetMentorEngineInput } from './engine.ts';
 import type {
-  AgentRunnerId,
   AgentStreamEvent,
   FileDiffSummary,
   MissionExecution,
-  StartRunResult,
   VerifyResult,
   WorktreeInfo,
 } from './execution.ts';
 import type { HardwareProfile } from './hardware.ts';
-import type { AskIntakeQuestionsInput, IntakeQuestions } from './intake.ts';
 import type { LocalEngineStatus } from './local-engine.ts';
 import type {
   AgentNode,
-  CreateMissionInput,
   MissionEvent,
   MissionSession,
   PostMissionMessageInput,
@@ -54,14 +50,6 @@ export interface FuseIpcApi {
 
   /** Most recently updated first. */
   listMissions(): Promise<MissionSession[]>;
-  /**
-   * Asks an agent for three or four questions about an idea. It only reads the workspace.
-   * Resolves to standard questions when the agent cannot answer. Rejects when it is cancelled.
-   */
-  askIntakeQuestions(input: AskIntakeQuestionsInput): Promise<IntakeQuestions>;
-  cancelIntakeQuestions(): Promise<void>;
-  /** New missions start in the `plan` stage. The brief becomes the first entry of the timeline. */
-  createMission(input: CreateMissionInput): Promise<MissionSession>;
   /** Creates a mission in the `plan` stage from an idea. The mentor's first question is already in the answer. */
   startMentor(input: StartMentorInput): Promise<MentorSession>;
   /** Starts the conversation first for a mission from before Fuse had specs. */
@@ -84,7 +72,10 @@ export interface FuseIpcApi {
    */
   grantEnginePermission(input: GrantEnginePermissionInput): Promise<MissionSession>;
   checkOpenCode(): Promise<OpenCodeStatus>;
-  /** Turns an order in plain English into a prompt for the approved engine, and starts it. */
+  /**
+   * Turns an order in plain English into a prompt for the approved engine, starts it, and records both.
+   * Only in `build`, and one run per mission at a time. Creates the mission's worktree first when it has none.
+   */
   sendDirectorOrder(input: SendDirectorOrderInput): Promise<DirectorDispatchResult>;
 
   /** Stops the mission's run, deletes its worktree and branch and everything on record, and returns what is left. */
@@ -98,19 +89,13 @@ export interface FuseIpcApi {
 
   getMissionExecution(missionId: string): Promise<MissionExecution>;
 
-  /**
-   * Starts an agent on the mission's current stage and records the prompt in the timeline.
-   * Plan and spec runs only read. Build runs edit files. Other stages take no runs.
-   * One run per mission at a time. Creates the mission's worktree first when it has none.
-   */
-  startRun(missionId: string, runnerId: AgentRunnerId, prompt: string): Promise<StartRunResult>;
   /** Resolves once the agent and everything it started have ended. Does nothing for an ended run. */
   cancelRun(runId: string): Promise<void>;
   /** Fires for every event of every run. Returns the unsubscribe function. */
   onRunEvent(listener: (event: AgentStreamEvent) => void): () => void;
 
   /**
-   * Returns the mission's worktree, creating it and its branch when there is none.
+   * Returns the mission's worktree, creating it and its branch when there is none. Needs an approved engine.
    * Null when the workspace is not a git repository with a commit. Runs then work in the folder itself.
    */
   createWorktree(missionId: string): Promise<WorktreeInfo | null>;
@@ -121,7 +106,7 @@ export interface FuseIpcApi {
    * completes the mission. Rejects and leaves the base branch as it was when anything stands in the way.
    */
   commitAndMerge(missionId: string, message: string): Promise<MissionSession>;
-  /** Deletes the worktree, its branch, and every change in it. Returns the mission to `plan`. */
+  /** Deletes the worktree, its branch, and every change in it. Returns the mission to `build`. */
   discardWorktree(missionId: string): Promise<MissionSession>;
 
   /** Runs the workspace's typecheck, build, and test scripts. Can take minutes. */
@@ -148,9 +133,6 @@ export const IPC_INVOKE_CHANNELS = {
   addWorkspace: 'workspaces:add',
   deleteWorkspace: 'workspaces:delete',
   listMissions: 'missions:list',
-  askIntakeQuestions: 'intake:ask',
-  cancelIntakeQuestions: 'intake:cancel',
-  createMission: 'missions:create',
   startMentor: 'mentor:start',
   getMentorSession: 'mentor:session',
   sendMentorMessage: 'mentor:send',
@@ -165,7 +147,6 @@ export const IPC_INVOKE_CHANNELS = {
   listMissionEvents: 'missions:listEvents',
   postMissionMessage: 'missions:postMessage',
   getMissionExecution: 'missions:execution',
-  startRun: 'runs:start',
   cancelRun: 'runs:cancel',
   createWorktree: 'git:createWorktree',
   getDiff: 'git:getDiff',

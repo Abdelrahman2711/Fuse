@@ -16,12 +16,12 @@ const PERMISSION_ITEMS: readonly PermissionItem[] = [
   {
     key: 'allowGitWorktree',
     label: 'Create an isolated git worktree and branch',
-    description: 'Keeps changes on a separate branch so your checkout stays untouched',
+    description: 'Changes stay on their own branch until you merge. Without git, the agent works in the folder itself',
   },
   {
     key: 'allowTerminal',
     label: 'Run terminal commands',
-    description: 'Lets the agent run builds, tests, and shell commands inside the worktree',
+    description: "Commands run with your user rights. Fuse also runs the project's own checks",
   },
 ];
 
@@ -34,7 +34,7 @@ interface PermissionChecksProps {
 export function PermissionChecks({ permissions, disabled, onChange }: PermissionChecksProps) {
   return (
     <fieldset disabled={disabled} className="space-y-2">
-      <legend className="mb-2 text-xs font-medium text-dim">Permissions</legend>
+      <legend className="mb-2 text-xs font-medium text-dim">Permissions. A build needs all three</legend>
       {PERMISSION_ITEMS.map(({ key, label, description }) => {
         const checked = permissions[key];
         return (

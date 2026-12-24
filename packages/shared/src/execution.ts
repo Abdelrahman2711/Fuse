@@ -37,7 +37,7 @@ export interface AgentRun {
   id: string;
   missionId: string;
   runnerId: AgentRunnerId;
-  /** The mission's stage when the run started. Plan and spec runs only read; build runs edit files. */
+  /** `build` for every new run. Missions from before Fuse had specs also have `plan` and `spec` runs. */
   stage: LifecycleStage;
   status: RunStatus;
   /** Epoch milliseconds. */
@@ -55,10 +55,6 @@ export interface LowMemoryWarning {
   /** One readable sentence that says what to do. */
   message: string;
 }
-
-export type StartRunResult =
-  | { started: true; run: AgentRun }
-  | { started: false; warning: LowMemoryWarning };
 
 export interface WorktreeInfo {
   missionId: string;
@@ -104,9 +100,7 @@ export interface MissionExecution {
   runs: AgentRun[];
   /** Oldest first, across all runs. Consecutive `text` pieces of a run are joined. */
   events: AgentStreamEvent[];
-  /** The newest finished plan or spec, or null when there is none. */
-  plan: string | null;
-  /** Null outside a git repository, before the first run, and after a merge or discard. */
+  /** Null outside a git repository, before the first order, and after a merge or discard. */
   worktree: WorktreeInfo | null;
   /** True when a build finished since the mission started or was last discarded. */
   built: boolean;

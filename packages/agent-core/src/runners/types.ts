@@ -3,12 +3,12 @@ import type { AgentRunnerId, AgentStreamEvent, LowMemoryWarning, RunStatus } fro
 export interface RunRequest {
   missionId: string;
   runId: string;
-  /** The complete prompt. The runner adds nothing to it. */
+  /** Complete, except that Local Brain, which has no tools, also gets the project's files. */
   prompt: string;
   /** The folder the agent works in. */
   cwd: string;
-  /** `read` runs must not be able to change files or run commands. */
-  access: 'read' | 'edit';
+  /** `edit` runs change files and run commands in the folder. `none` runs only talk, and get no tools. */
+  access: 'none' | 'edit';
   /** Aborting cancels the run and ends every process or request it started. */
   signal: AbortSignal;
   emit(event: AgentStreamEvent): void;

@@ -1,7 +1,5 @@
 import {
-  type AgentRunner,
-  createClaudeRunner,
-  createOllamaRunner,
+  findExecutable,
   getLocalEngineStatus,
   listAgents,
   readGitBranch,
@@ -10,65 +8,23 @@ import {
   stopOllama,
 } from '@fuse/agent-core';
 import {
-  type AgentRunnerId,
+  type EngineConfig,
   type FuseAuthInvokeApi,
   type FuseInvokeApi,
   type HardwareProfile,
-  type IntakeAnswer,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
-  type LocalEngineStatus,
   MISSION_MESSAGE_MAX_LENGTH,
-  MISSION_TITLE_MAX_LENGTH,
-  type MissionBrief,
 } from '@fuse/shared';
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
-import { createExecution, type Execution, requireText } from './execution.ts';
+import { createEngineRunner } from './engines.ts';
+import { createExecution } from './execution.ts';
+import { createMentor } from './mentor.ts';
 import { createAuthHandlers } from './sign-in.ts';
-
-const DEFAULT_CONTEXT_TOKENS = 8192;
-
-/** Keeps the known fields only, because the brief is stored and sent to agents as it is. */
-function readBrief({ idea, answers }: MissionBrief): MissionBrief {
-  return {
-    idea: requireText(idea, 'The idea', MISSION_MESSAGE_MAX_LENGTH),
-    answers: answers.map(({ questionId, question, selected, custom }): IntakeAnswer => ({
-      questionId: requireText(questionId, 'The question', MISSION_MESSAGE_MAX_LENGTH),
-      question: requireText(question, 'The question', MISSION_MESSAGE_MAX_LENGTH),
-      selected: selected.map((label) => requireText(label, 'The answer', MISSION_MESSAGE_MAX_LENGTH)),
-      custom: custom === null ? null : requireText(custom, 'The answer', MISSION_MESSAGE_MAX_LENGTH),
-    })),
-  };
-}
-
-const notReady = async (): Promise<never> => {
-  throw new Error('This part of Fuse is not ready yet.');
-};
-
-async function withBranch(workspace: StoredWorkspace) {
-  return { ...workspace, branch: await readGitBranch(workspace.path) };
-}
-
-/** Local Brain runs on Ollama only, whatever engine suits the machine best. */
-function localRunner(status: LocalEngineStatus): AgentRunner {
-  const { engine, runtimes, availableModels, recommendation } = status;
-  if (!runtimes.ollama.installed) throw new Error('Ollama is not installed. Get it from https://ollama.com.');
-  if (!runtimes.ollama.running) throw new Error('Ollama is not running. Start it in the hardware drawer.');
-  const models = engine === 'ollama' ? availableModels : [];
-  const model = models.find(({ id }) => id === recommendation.modelId) ?? models[0];
-  if (!model) {
-    const suggestion = recommendation.runtime === 'ollama' ? recommendation.modelId : null;
-    throw new Error(`Ollama has no model yet. Run "ollama pull ${suggestion ?? 'qwen3.5:4b'}" in a terminal.`);
-  }
-  return createOllamaRunner({
-    modelId: model.id,
-    modelSizeBytes: model.sizeBytes,
-    contextTokens: recommendation.contextCapTokens ?? DEFAULT_CONTEXT_TOKENS,
-  });
-}
+import { requireText } from './text.ts';
 
 /** Registers one handler per method. The two maps have the same keys, which the compiler checks. */
 function handleAll<Api extends object>(channels: Record<keyof Api, string>, handlers: Api): void {
@@ -78,7 +34,12 @@ function handleAll<Api extends object>(channels: Record<keyof Api, string>, hand
   }
 }
 
-export function registerIpcHandlers(store: Store, showWindow: () => void): Execution {
+export interface Services {
+  /** Ends every agent, check, and reply. Call it before Fuse quits. */
+  shutdown(): Promise<void>;
+}
+
+export function registerIpcHandlers(store: Store, showWindow: () => void): Services {
   let scan: Promise<HardwareProfile> | null = null;
   let scanning = false;
 
@@ -103,17 +64,20 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Execu
 
   const engineStatus = async () => getLocalEngineStatus(await (scan ?? rescan()));
 
+  const createRunner = (config: EngineConfig) => createEngineRunner(config, engineStatus);
+  const mentor = createMentor({ store, createRunner });
   const execution = createExecution({
     store,
+    createRunner,
     send(event) {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send(IPC_RUN_EVENT_CHANNEL, event);
     },
-    async createRunner(id: AgentRunnerId) {
-      if (id === 'claude') return createClaudeRunner();
-      if (id === 'local-brain') return localRunner(await engineStatus());
-      throw new Error('Only Claude and Local Brain can run missions for now.');
-    },
   });
+
+  /** Reading the branch runs git in the folder, so it waits until the user has approved an engine there. */
+  async function withBranch(workspace: StoredWorkspace) {
+    return { ...workspace, branch: store.isWorkspaceApproved(workspace.path) ? await readGitBranch(workspace.path) : null };
+  }
 
   const listWorkspaces = () => Promise.all(store.listWorkspaces().map(withBranch));
 
@@ -126,6 +90,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Execu
     },
     stopLocalBrain: async () => {
       if (execution.missionOf('local-brain')) throw new Error('Stop the Local Brain run first.');
+      if (mentor.isAnswering('local-brain')) throw new Error('Wait until the mentor has answered.');
       await stopOllama();
       return engineStatus();
     },
@@ -139,28 +104,29 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Execu
       return filePaths[0] ? withBranch(store.addWorkspace(filePaths[0])) : null;
     },
     deleteWorkspace: async (workspaceId) => {
+      const missions = store.listMissions().filter(({ workspacePath }) => workspacePath === workspaceId);
+      await Promise.all(missions.map(({ id }) => mentor.cancel(id)));
       await execution.deleteWorkspace(workspaceId);
       return listWorkspaces();
     },
     listMissions: async () => store.listMissions(),
-    askIntakeQuestions: execution.askQuestions,
-    cancelIntakeQuestions: execution.cancelQuestions,
-    createMission: async ({ title, workspacePath, brief }) =>
-      store.createMission({
-        title: requireText(title, 'The mission title', MISSION_TITLE_MAX_LENGTH),
-        workspacePath,
-        brief: readBrief(brief),
-      }),
-    startMentor: notReady,
-    getMentorSession: notReady,
-    sendMentorMessage: notReady,
-    cancelMentorTurn: notReady,
-    setMentorEngine: notReady,
-    lockSpec: notReady,
-    grantEnginePermission: notReady,
-    checkOpenCode: notReady,
-    sendDirectorOrder: notReady,
-    deleteMission: execution.deleteMission,
+    startMentor: mentor.start,
+    getMentorSession: mentor.getSession,
+    sendMentorMessage: mentor.send,
+    cancelMentorTurn: mentor.cancel,
+    setMentorEngine: mentor.setEngine,
+    lockSpec: mentor.lockSpec,
+    grantEnginePermission: execution.grantEngine,
+    // Only looks at PATH. OpenCode is not started to find out.
+    checkOpenCode: async () => {
+      const path = await findExecutable('opencode');
+      return { installed: path !== null, path };
+    },
+    sendDirectorOrder: execution.sendOrder,
+    deleteMission: async (missionId) => {
+      await mentor.cancel(missionId);
+      return execution.deleteMission(missionId);
+    },
     updateMissionStage: async ({ missionId, stage }) => {
       if (!LIFECYCLE_STAGES.includes(stage)) throw new Error('That lifecycle stage does not exist.');
       return execution.updateStage(missionId, stage);
@@ -172,7 +138,6 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Execu
         text: requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH),
       }),
     getMissionExecution: execution.getExecution,
-    startRun: execution.startRun,
     cancelRun: execution.cancelRun,
     createWorktree: execution.createWorktree,
     getDiff: execution.getDiff,
@@ -196,5 +161,9 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Execu
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
   handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
-  return execution;
+  return {
+    async shutdown() {
+      await Promise.all([mentor.shutdown(), execution.shutdown()]);
+    },
+  };
 }

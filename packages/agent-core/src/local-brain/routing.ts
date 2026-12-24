@@ -94,6 +94,19 @@ function explainOllama(gpus: GpuProfile[]): string {
   return `${atomics} int64 atomics, so ${result}`;
 }
 
+/**
+ * The Ollama models that fit in free RAM, best first, each with the largest context that does.
+ * When none fits, the smallest one, so that the user sees what is missing.
+ */
+export function listBuildModels(ram: HardwareProfile['ram']) {
+  const { models, contexts } = PLANS.ollama;
+  const budget = ramBudget(ram);
+  const fitting = models.flatMap((model) => pickModel({ models: [model], contexts }, budget, 0) ?? []);
+  if (fitting.length > 0) return fitting;
+  const smallest = pickModel({ models: models.slice(-1), contexts: contexts.slice(-1) }, Infinity, 0);
+  return smallest ? [smallest] : [];
+}
+
 /** The locked two-engine rule: Magnitude when a GPU can run it, Ollama for everything else. */
 export function recommendEngine({ ram, gpus }: HardwareProfile): LocalEngineRecommendation {
   const ramBytes = ramBudget(ram);

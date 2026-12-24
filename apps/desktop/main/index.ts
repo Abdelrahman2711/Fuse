@@ -3,15 +3,14 @@ import { getTelemetrySnapshot, stopOllama } from '@fuse/agent-core';
 import { IPC_TELEMETRY_CHANNEL } from '@fuse/shared';
 import { app, BrowserWindow, dialog } from 'electron';
 import { openStore } from './db/index.ts';
-import type { Execution } from './execution.ts';
-import { registerIpcHandlers } from './ipc.ts';
+import { registerIpcHandlers, type Services } from './ipc.ts';
 import iconIco from '../resources/icon.ico?asset';
 import iconPng from '../resources/icon.png?asset';
 
 const TELEMETRY_INTERVAL_MS = 2000;
 const QUIT_TIMEOUT_MS = 8000;
 
-let execution: Execution | null = null;
+let services: Services | null = null;
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -69,7 +68,7 @@ function start(): void {
   app
     .whenReady()
     .then(() => {
-      execution = registerIpcHandlers(openStore(join(app.getPath('userData'), 'fuse.db')), showWindow);
+      services = registerIpcHandlers(openStore(join(app.getPath('userData'), 'fuse.db')), showWindow);
       createWindow();
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -93,10 +92,10 @@ app.on('window-all-closed', () => {
 
 // Agents, checks, and the Ollama that Fuse started must not outlive it.
 app.on('will-quit', (event) => {
-  if (!execution) return;
+  if (!services) return;
   event.preventDefault();
-  const ending = Promise.allSettled([execution.shutdown(), stopOllama()]);
-  execution = null;
+  const ending = Promise.allSettled([services.shutdown(), stopOllama()]);
+  services = null;
   const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS));
   void Promise.race([ending, timeout]).then(() => app.exit());
 });

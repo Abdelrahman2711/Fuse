@@ -2,6 +2,7 @@ import type {
   AgentNode,
   AgentRun,
   AgentStreamEvent,
+  DirectorDispatch,
   LifecycleStage,
   MissionBrief,
   MissionEvent,
@@ -10,6 +11,7 @@ import type {
 import { Blocks, Bug, FolderPlus, SquarePlus, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { splitNote } from '../lib/code.ts';
+import { ENGINE_NAMES } from '../lib/engines.ts';
 import { MISSION_STATUS_LABELS, agentLabel, eventLabel, formatEventTimestamp } from '../lib/format.ts';
 import type { MissionActivity, MissionView } from '../lib/useMission.ts';
 import { CodeCard } from './CodeCard.tsx';
@@ -18,6 +20,7 @@ import { FuseLogo } from './FuseLogo.tsx';
 import { PathText } from './PathText.tsx';
 import { StatusDot } from './StatusDot.tsx';
 import { DiffViewer } from './execution/DiffViewer.tsx';
+import { DirectorPanel } from './execution/DirectorPanel.tsx';
 import { StreamOutputCard } from './execution/StreamOutputCard.tsx';
 import { VerifyPanel } from './execution/VerifyPanel.tsx';
 
@@ -47,7 +50,7 @@ function Note({ text }: { text: string }) {
   );
 }
 
-/** The idea, and what the user answered to the questions about it. */
+/** How missions began before Fuse had specs: the idea, and the answers to a few questions about it. */
 function Brief({ brief: { idea, answers } }: { brief: MissionBrief }) {
   return (
     <div className="space-y-3">
@@ -69,7 +72,7 @@ function Brief({ brief: { idea, answers } }: { brief: MissionBrief }) {
 }
 
 function TimelineItem({ event }: { event: MissionEvent }) {
-  const isNote = event.kind === 'message' || event.kind === 'brief';
+  const isNote = event.kind === 'message' || event.kind === 'brief' || event.kind === 'order';
   return (
     <li className={isNote ? 'space-y-2' : undefined}>
       <div className="flex items-baseline justify-between gap-6 text-dim">
@@ -84,6 +87,13 @@ function TimelineItem({ event }: { event: MissionEvent }) {
       </div>
       {event.kind === 'message' && <Note text={event.text} />}
       {event.kind === 'brief' && <Brief brief={event.brief} />}
+      {event.kind === 'order' && (
+        <>
+          <Note text={event.dispatch.order} />
+          <p className="pt-2 text-dim">Director</p>
+          <p className="text-base break-words">{event.dispatch.summary}</p>
+        </>
+      )}
     </li>
   );
 }
@@ -96,10 +106,13 @@ type TimelineEntry = { at: number; stage: LifecycleStage } & ({ event: MissionEv
 /** A run starts in the same moment as the message that asked for it, and comes after it. */
 function buildTimeline(events: MissionEvent[], runs: AgentRun[]): TimelineEntry[] {
   let stage: LifecycleStage = 'plan';
+  let locked = false;
   return [
     ...events.map((event) => {
       if (event.kind === 'stage-changed') stage = event.to;
-      else if (event.kind === 'discarded') stage = 'plan';
+      else if (event.kind === 'spec-locked') locked = true;
+      // A discard keeps the locked spec. Before Fuse had specs, it started the mission over.
+      else if (event.kind === 'discarded') stage = locked ? 'build' : 'plan';
       return { at: event.createdAt, stage, event };
     }),
     ...runs.map((run) => ({ at: run.startedAt, stage: run.stage, run })),
@@ -148,6 +161,10 @@ export function CenterCanvas({
     const all = view ? buildTimeline(view.events, view.execution.runs) : [];
     return inspectedStage ? all.filter(({ stage }) => stage === inspectedStage) : all;
   }, [view, inspectedStage]);
+  const dispatches = useMemo(
+    () => new Map<string, DirectorDispatch>(view?.events.flatMap((e) => (e.kind === 'order' ? [[e.runId, e.dispatch]] : []))),
+    [view],
+  );
   const recorded = useMemo(() => Map.groupBy(view?.execution.events ?? [], ({ runId }) => runId), [view]);
 
   // Go to the newest item when a mission opens, and when something is added to its timeline.
@@ -197,14 +214,13 @@ export function CenterCanvas({
   }
 
   const shownStage = inspectedStage ?? mission.stage;
-  const running = view?.execution.runs.some((run) => run.status === 'running') ?? false;
   const checking = activity === 'checking';
   const showChanges =
     view !== null &&
     view.execution.worktree !== null &&
-    !running &&
     (view.filesError !== null || view.files.length > 0) &&
-    (shownStage === 'build' || shownStage === 'verify' || shownStage === 'ship');
+    (shownStage === 'verify' || shownStage === 'ship');
+  const lastRunId = view?.execution.runs.at(-1)?.id;
 
   return (
     <main
@@ -253,19 +269,32 @@ export function CenterCanvas({
             <p role="status" className="text-dim">
               Loading
             </p>
+          ) : entries.length === 0 ? (
+            <p className="text-dim">Nothing on record for this stage</p>
           ) : (
             <ol className="space-y-5">
               {entries.map((entry) => {
                 if ('event' in entry) return <TimelineItem key={`event-${entry.event.id}`} event={entry.event} />;
                 const { run } = entry;
                 const agent = agents.find(({ id }) => id === run.runnerId);
+                const dispatch = dispatches.get(run.id);
                 return (
-                  <li key={run.id}>
+                  <li key={run.id} className="space-y-1">
                     <StreamOutputCard
-                      runnerLabel={agent ? agentLabel(agent) : run.runnerId}
+                      runnerLabel={agent ? agentLabel(agent) : ENGINE_NAMES.mcp}
                       run={run}
                       events={(run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS}
                     />
+                    {dispatch && (
+                      <DirectorPanel
+                        dispatch={dispatch}
+                        diff={
+                          run.id === lastRunId && shownStage === 'build' && view.execution.worktree
+                            ? { files: view.files, error: view.filesError, onRetry }
+                            : null
+                        }
+                      />
+                    )}
                   </li>
                 );
               })}

@@ -1,6 +1,5 @@
 import {
   type AgentNode,
-  type AgentRun,
   type AgentStatus,
   LIFECYCLE_STAGES,
   type LifecycleStage,
@@ -11,6 +10,7 @@ import {
   type MissionStatus,
   STAGE_LABELS,
 } from '@fuse/shared';
+import { ENGINE_NAMES } from './engines.ts';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
@@ -118,22 +118,20 @@ export function formatIpcError(error: unknown): string {
 }
 
 export const STAGE_DESCRIPTIONS: Record<LifecycleStage, string> = {
-  plan: 'Frame goal, constraints, and approach',
-  spec: 'Define contracts, interfaces, and checks',
-  build: 'Implement changes in the workspace',
-  verify: 'Run tests, typechecks, and reviews',
-  ship: 'Finalize, commit, and deliver',
+  plan: 'Checkpoints 1 to 5: the problem, the scope, and the look',
+  spec: 'Checkpoints 6 to 11: the stack, the limits, and the build order',
+  build: 'The Director briefs the engine you approved',
+  verify: "Run the project's own checks",
+  ship: 'Commit and merge the changes',
 };
 
 /** `done` stages can be looked at again. Only the current one takes work. */
-export type StageState = 'current' | 'done' | 'skipped' | 'locked';
+export type StageState = 'current' | 'done' | 'locked';
 
-export function stageState(stage: LifecycleStage, mission: MissionSession, runs: AgentRun[]): StageState {
+export function stageState(stage: LifecycleStage, mission: MissionSession): StageState {
   const distance = LIFECYCLE_STAGES.indexOf(stage) - LIFECYCLE_STAGES.indexOf(mission.stage);
   if (distance === 0) return 'current';
-  if (distance > 0) return 'locked';
-  // An approved plan can go straight to a build.
-  return stage === 'spec' && !runs.some((run) => run.stage === 'spec') ? 'skipped' : 'done';
+  return distance > 0 ? 'locked' : 'done';
 }
 
 export const RUNTIME_LABELS: Record<LocalRuntimeId, string> = {
@@ -209,7 +207,7 @@ export function eventLabel(event: MissionEvent): string {
     case 'spec-locked':
       return 'Spec locked';
     case 'engine-granted':
-      return 'Build engine approved';
+      return `Build engine approved: ${ENGINE_NAMES[event.grant.engine]}`;
     case 'merged':
       return `Merged ${event.branchName} into ${event.baseBranch}`;
     case 'discarded':

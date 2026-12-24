@@ -15,7 +15,7 @@ function read(messages: object[], cwd = '/repo') {
     seen.push(filePath === undefined ? [type, content] : [type, content, filePath]),
   );
   for (const message of messages) reader.readLine(JSON.stringify(message));
-  return { seen, outcome: reader.outcome };
+  return { seen, outcome: reader.finish(0, '') };
 }
 
 const delta = (text: string) => ({
@@ -76,12 +76,12 @@ test('a refused action is named once, and a sign-in failure says what to do', ()
   const { outcome } = read([
     { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' },
   ]);
-  assert.ok(outcome && !outcome.ok);
+  assert.ok(!outcome.ok);
   assert.match(outcome.message, /Run "claude" in a terminal and sign in/);
 });
 
 /** Stands in for the CLI: a Node script that gets the same arguments, stdin, and folder. */
-function fakeClaude(t: TestContext, script: string) {
+function fakeClaude(t: TestContext, script: string, access: 'none' | 'edit' = 'none') {
   const cwd = mkdtempSync(join(tmpdir(), 'fuse-claude-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
   writeFileSync(join(cwd, 'fake.mjs'), script);
@@ -94,26 +94,26 @@ function fakeClaude(t: TestContext, script: string) {
       runId: 'r',
       prompt: 'Say "hi" & %PATH% $HOME',
       cwd,
-      access: 'read',
+      access,
       signal: controller.signal,
       emit: (event) => events.push(event),
     });
   return { cwd, events, controller, run };
 }
 
-test('the prompt arrives untouched on stdin, and a read run gets no tool that writes', async (t) => {
-  const { events, run } = fakeClaude(
-    t,
-    `import { readFileSync } from 'node:fs';
+const ECHO = `import { readFileSync } from 'node:fs';
      const tools = process.argv[process.argv.indexOf('--tools') + 1];
      const answer = readFileSync(0, 'utf8') + '|' + tools + '|' + (process.env.CLAUDECODE ?? 'clean');
      const line = JSON.stringify({ type: 'result', subtype: 'success', result: answer });
-     process.stdout.write(line.slice(0, 20)); setTimeout(() => process.stdout.write(line.slice(20)), 50);`,
-  );
+     process.stdout.write(line.slice(0, 20)); setTimeout(() => process.stdout.write(line.slice(20)), 50);`;
+
+test('the prompt arrives untouched on stdin, and a run that may only talk gets no tool', async (t) => {
+  const { events, run } = fakeClaude(t, ECHO);
   const { status, text } = await run();
   assert.equal(status, 'succeeded');
-  assert.equal(text, 'Say "hi" & %PATH% $HOME|Read,Glob,Grep|clean');
+  assert.equal(text, 'Say "hi" & %PATH% $HOME||clean');
   assert.deepEqual(events.map(({ type, content }) => [type, content]), [['done', '']]);
+  assert.match((await fakeClaude(t, ECHO, 'edit').run()).text, /\|Read,Glob,Grep,Edit,Write,Bash\|/);
 });
 
 test('a crash becomes one readable error', async (t) => {

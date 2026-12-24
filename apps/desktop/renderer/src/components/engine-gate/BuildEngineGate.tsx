@@ -8,6 +8,7 @@ import type {
 } from '@fuse/shared';
 import { Check, ChevronDown, FileText, RefreshCw } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
+import type { LocalBrainFit } from '../../lib/engines.ts';
 import {
   formatBytes,
   formatContextTokens,
@@ -18,21 +19,6 @@ import { ErrorNote } from '../ErrorNote.tsx';
 import { StatusDot } from '../StatusDot.tsx';
 import { CommandWell } from './CommandWell.tsx';
 import { PermissionChecks } from './PermissionChecks.tsx';
-
-export interface LocalBrainFit {
-  /** For example "qwen3.5:4b" */
-  modelId: string;
-  modelSizeBytes: number | null;
-  contextTokens: number | null;
-  /** Model, context, and the 3 GB safety buffer together */
-  requiredBytes: number;
-  freeBytes: number;
-  /** One line that says why this model suits the PC */
-  reason: string;
-  fits: boolean;
-  /** True when the model is already downloaded in Ollama */
-  modelReady: boolean;
-}
 
 export interface BuildEngineGateProps {
   /** The mission's title */
@@ -341,8 +327,8 @@ export function BuildEngineGate({
                     </p>
                     <ol className="space-y-3">
                       <li className="space-y-1.5">
-                        <p className="text-xs font-medium text-ink">1. Install OpenCode</p>
-                        <CommandWell command="npm install -g opencode-ai" disabled={isGranting} />
+                        <p className="text-xs font-medium text-ink">1. Install OpenCode 2</p>
+                        <CommandWell command="npm install -g @opencode/cli" disabled={isGranting} />
                       </li>
                       <li className="space-y-1.5">
                         <p className="text-xs font-medium text-ink">2. Sign in to a provider</p>
@@ -366,7 +352,7 @@ export function BuildEngineGate({
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-xs text-dim">Detected executable</p>
+                        <p className="text-xs text-dim">Detected executable. Fuse needs OpenCode 2</p>
                         {openCode.path !== null && (
                           <p
                             className="overflow-x-auto rounded-lg border border-line bg-well px-3 py-2 font-mono text-xs break-all text-ink"

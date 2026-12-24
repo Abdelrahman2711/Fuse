@@ -6,12 +6,18 @@ import type {
   AgentRun,
   AgentRunnerId,
   AgentStreamEvent,
-  CreateMissionInput,
+  BuildEngine,
+  DirectorDispatch,
+  EngineConfig,
+  EnginePermissionGrant,
+  EnginePermissions,
   HardwareProfile,
   LifecycleStage,
+  MentorMessage,
   MissionBrief,
   MissionEvent,
   MissionSession,
+  MissionSpec,
   PostMissionMessageInput,
   UpdateMissionStageInput,
   VerifyResult,
@@ -81,6 +87,39 @@ const SCHEMA_V2 = `
   PRAGMA user_version = 2;
 `;
 
+/** The mentor's spec and conversation, and what the user allowed each engine to do. */
+const SCHEMA_V3 = `
+  CREATE TABLE mission_specs (
+    mission_id TEXT PRIMARY KEY REFERENCES missions (id),
+    spec TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    locked_at INTEGER
+  ) STRICT;
+  CREATE TABLE mentor_messages (
+    id INTEGER PRIMARY KEY,
+    mission_id TEXT NOT NULL REFERENCES missions (id),
+    message TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX mentor_messages_by_mission ON mentor_messages (mission_id, id);
+  CREATE TABLE engine_permissions (
+    mission_id TEXT NOT NULL REFERENCES missions (id),
+    purpose TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    allow_workspace_rw INTEGER NOT NULL,
+    allow_git_worktree INTEGER NOT NULL,
+    allow_terminal INTEGER NOT NULL,
+    granted_at INTEGER NOT NULL,
+    PRIMARY KEY (mission_id, purpose)
+  ) STRICT;
+  CREATE TABLE engine_configs (
+    mission_id TEXT NOT NULL REFERENCES missions (id),
+    purpose TEXT NOT NULL,
+    config TEXT NOT NULL,
+    PRIMARY KEY (mission_id, purpose)
+  ) STRICT;
+  PRAGMA user_version = 3;
+`;
+
 const RUN_COLUMNS = `id, mission_id AS missionId, runner_id AS runnerId, stage, status,
   started_at AS startedAt, ended_at AS endedAt`;
 
@@ -89,6 +128,16 @@ export interface Verification {
   /** The worktree's content when the checks ended. Null outside a git repository. */
   tree: string | null;
   results: VerifyResult[];
+}
+
+/** What an engine was approved for. A mission has at most one engine for each. */
+export type EnginePurpose = 'mentor' | 'build';
+
+/** The spec after a mentor turn, and what was said in it. */
+export interface MentorTurn {
+  spec: MissionSpec;
+  markdown: string;
+  messages: Omit<MentorMessage, 'id' | 'createdAt'>[];
 }
 
 const MISSION_COLUMNS = `id, title, workspace_path AS workspacePath, worktree_path AS worktreePath,
@@ -121,11 +170,12 @@ export function openStore(path: string) {
 
   transaction(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (typeof version !== 'number' || version > 2) {
+    if (typeof version !== 'number' || version > 3) {
       throw new Error('This Fuse database was created by a newer version of Fuse.');
     }
     if (version < 1) db.exec(SCHEMA_V1);
     if (version < 2) db.exec(SCHEMA_V2);
+    if (version < 3) db.exec(SCHEMA_V3);
   });
 
   function getMission(id: string): MissionSession {
@@ -147,6 +197,37 @@ export function openStore(path: string) {
     return row as unknown as AgentRun;
   }
 
+  /** Runs inside a transaction. */
+  function setStage(missionId: string, stage: LifecycleStage, now: number): void {
+    const { stage: from } = getMission(missionId);
+    db.prepare('UPDATE missions SET stage = ?, updated_at = ? WHERE id = ?').run(stage, now, missionId);
+    if (from !== stage) addEvent(missionId, now, { kind: 'stage-changed', from, to: stage });
+  }
+
+  function getSpec(missionId: string): { spec: MissionSpec; markdown: string } | null {
+    const row = db.prepare('SELECT spec, markdown FROM mission_specs WHERE mission_id = ?').get(missionId) as
+      | { spec: string; markdown: string }
+      | undefined;
+    return row ? { spec: JSON.parse(row.spec) as MissionSpec, markdown: row.markdown } : null;
+  }
+
+  /** Runs inside a transaction. A locked spec stays as it is, whoever asks. */
+  function saveSpec(missionId: string, spec: MissionSpec, markdown: string): void {
+    if (getSpec(missionId)?.spec.lockedAt != null) throw new Error('The spec is locked.');
+    db.prepare(
+      `INSERT INTO mission_specs (mission_id, spec, markdown, locked_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (mission_id) DO UPDATE
+       SET spec = excluded.spec, markdown = excluded.markdown, locked_at = excluded.locked_at`,
+    ).run(missionId, JSON.stringify(spec), markdown, spec.lockedAt);
+  }
+
+  /** Runs inside a transaction. */
+  function addMentorTurn(missionId: string, { spec, markdown, messages }: MentorTurn, now: number): void {
+    saveSpec(missionId, spec, markdown);
+    const insert = db.prepare('INSERT INTO mentor_messages (mission_id, message) VALUES (?, ?)');
+    for (const message of messages) insert.run(missionId, JSON.stringify({ ...message, createdAt: now }));
+  }
+
   /** Ends the mission's worktree on record. The caller has deleted it, or is about to. */
   function forgetWorktree(missionId: string, now: number): void {
     db.prepare(
@@ -158,7 +239,15 @@ export function openStore(path: string) {
   /** Deletes a mission and all it left behind, children first. Runs inside a transaction. */
   function deleteMissionRows(missionId: string): void {
     db.prepare('DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE mission_id = ?)').run(missionId);
-    for (const table of ['runs', 'verifications', 'mission_events']) {
+    for (const table of [
+      'runs',
+      'verifications',
+      'mission_events',
+      'mission_specs',
+      'mentor_messages',
+      'engine_permissions',
+      'engine_configs',
+    ]) {
       db.prepare(`DELETE FROM ${table} WHERE mission_id = ?`).run(missionId);
     }
     db.prepare('DELETE FROM missions WHERE id = ?').run(missionId);
@@ -196,7 +285,8 @@ export function openStore(path: string) {
       return rows as unknown as MissionSession[];
     },
 
-    createMission({ title, workspacePath, brief }: CreateMissionInput): MissionSession {
+    /** `open` gets the new mission's id and answers with its first spec and messages. */
+    createMission(title: string, workspacePath: string, open: (missionId: string) => MentorTurn): MissionSession {
       return transaction(() => {
         const now = Date.now();
         const { changes } = db
@@ -209,16 +299,127 @@ export function openStore(path: string) {
            VALUES (?, ?, ?, 'plan', 'active', ?, ?)`,
         ).run(id, title, workspacePath, now, now);
         addEvent(id, now, { kind: 'created' });
-        addEvent(id, now, { kind: 'brief', brief });
+        addMentorTurn(id, open(id), now);
         return getMission(id);
       });
+    },
+
+    getSpec,
+
+    /** Saves the spec and the messages of a turn, and the stage that the spec is in now. */
+    saveMentorTurn(missionId: string, turn: MentorTurn, stage: LifecycleStage): void {
+      transaction(() => {
+        const now = Date.now();
+        addMentorTurn(missionId, turn, now);
+        setStage(missionId, stage, now);
+      });
+    },
+
+    /** Oldest first. */
+    listMentorMessages(missionId: string): MentorMessage[] {
+      const rows = db
+        .prepare('SELECT id, message FROM mentor_messages WHERE mission_id = ? ORDER BY id')
+        .all(missionId) as { id: number; message: string }[];
+      return rows.map(({ id, message }) => ({ id, ...(JSON.parse(message) as Omit<MentorMessage, 'id'>) }));
+    },
+
+    lockSpec(missionId: string, spec: MissionSpec, markdown: string): void {
+      transaction(() => {
+        const now = Date.now();
+        saveSpec(missionId, spec, markdown);
+        db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, missionId);
+        addEvent(missionId, now, { kind: 'spec-locked' });
+      });
+    },
+
+    /** The engine the user approved for this mission and purpose, or null. */
+    getEngine(missionId: string, purpose: EnginePurpose): BuildEngine | null {
+      const row = db
+        .prepare(
+          `SELECT engine, allow_workspace_rw AS rw, allow_git_worktree AS worktree, allow_terminal AS terminal,
+             granted_at AS grantedAt, config
+           FROM engine_permissions JOIN engine_configs USING (mission_id, purpose)
+           WHERE mission_id = ? AND purpose = ?`,
+        )
+        .get(missionId, purpose) as
+        | { engine: EngineConfig['engine']; rw: number; worktree: number; terminal: number; grantedAt: number; config: string }
+        | undefined;
+      return row
+        ? {
+            config: JSON.parse(row.config) as EngineConfig,
+            grant: {
+              missionId,
+              engine: row.engine,
+              allowWorkspaceRW: row.rw === 1,
+              allowGitWorktree: row.worktree === 1,
+              allowTerminal: row.terminal === 1,
+              grantedAt: row.grantedAt,
+            },
+          }
+        : null;
+    },
+
+    /**
+     * Records the user's approval, which replaces the one before it. The config is stored with it, so an
+     * approval never covers a command that the user did not see. A build approval opens `build`.
+     */
+    grantEngine(missionId: string, purpose: EnginePurpose, config: EngineConfig, permissions: EnginePermissions): void {
+      transaction(() => {
+        const now = Date.now();
+        const { stage } = getMission(missionId);
+        const { allowWorkspaceRW, allowGitWorktree, allowTerminal } = permissions;
+        db.prepare('INSERT OR REPLACE INTO engine_permissions VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+          missionId,
+          purpose,
+          config.engine,
+          Number(allowWorkspaceRW),
+          Number(allowGitWorktree),
+          Number(allowTerminal),
+          now,
+        );
+        db.prepare('INSERT OR REPLACE INTO engine_configs VALUES (?, ?, ?)').run(
+          missionId,
+          purpose,
+          JSON.stringify(config),
+        );
+        if (purpose !== 'build') return;
+        const grant: EnginePermissionGrant = {
+          missionId,
+          engine: config.engine,
+          allowWorkspaceRW,
+          allowGitWorktree,
+          allowTerminal,
+          grantedAt: now,
+        };
+        addEvent(missionId, now, { kind: 'engine-granted', grant });
+        setStage(missionId, stage === 'spec' ? 'build' : stage, now);
+      });
+    },
+
+    revokeEngine(missionId: string, purpose: EnginePurpose): void {
+      transaction(() => {
+        for (const table of ['engine_permissions', 'engine_configs']) {
+          db.prepare(`DELETE FROM ${table} WHERE mission_id = ? AND purpose = ?`).run(missionId, purpose);
+        }
+      });
+    },
+
+    /** True when the user approved a build engine for any mission of the workspace. */
+    isWorkspaceApproved(path: string): boolean {
+      const row = db
+        .prepare(
+          `SELECT 1 FROM engine_permissions JOIN missions ON missions.id = mission_id
+           WHERE workspace_path = ? AND purpose = 'build' LIMIT 1`,
+        )
+        .get(path);
+      return row !== undefined;
     },
 
     deleteMission(missionId: string): void {
       transaction(() => deleteMissionRows(getMission(missionId).id));
     },
 
-    /** Null for a mission from before Fuse asked questions. */
+    /** What a mission from before Fuse had specs started from. Null for every other mission. */
     getBrief(missionId: string): MissionBrief | null {
       const row = db
         .prepare(`SELECT detail -> 'brief' AS brief FROM mission_events WHERE mission_id = ? AND detail ->> 'kind' = 'brief'`)
@@ -228,11 +429,7 @@ export function openStore(path: string) {
 
     updateMissionStage({ missionId, stage }: UpdateMissionStageInput): MissionSession {
       return transaction(() => {
-        const mission = getMission(missionId);
-        if (mission.stage === stage) return mission;
-        const now = Date.now();
-        db.prepare('UPDATE missions SET stage = ?, updated_at = ? WHERE id = ?').run(stage, now, missionId);
-        addEvent(missionId, now, { kind: 'stage-changed', from: mission.stage, to: stage });
+        setStage(missionId, stage, Date.now());
         return getMission(missionId);
       });
     },
@@ -293,20 +490,23 @@ export function openStore(path: string) {
         const now = Date.now();
         addEvent(missionId, now, { kind: 'discarded', branchName });
         forgetWorktree(missionId, now);
-        db.prepare("UPDATE missions SET stage = 'plan' WHERE id = ?").run(missionId);
+        // A mission from before Fuse had specs has nothing to build from yet.
+        const stage = getSpec(missionId)?.spec.lockedAt != null ? 'build' : 'plan';
+        db.prepare('UPDATE missions SET stage = ? WHERE id = ?').run(stage, missionId);
         return getMission(missionId);
       });
     },
 
-    startRun(missionId: string, runnerId: AgentRunnerId, stage: LifecycleStage, prompt: string): AgentRun {
+    /** Records a build run and the order it carries out. */
+    startRun(missionId: string, runnerId: AgentRunnerId, dispatch: DirectorDispatch): AgentRun {
       return transaction(() => {
         const id = randomUUID();
         const now = Date.now();
-        addEvent(missionId, now, { kind: 'message', text: prompt });
+        addEvent(missionId, now, { kind: 'order', runId: id, dispatch });
         db.prepare(
           `INSERT INTO runs (id, mission_id, runner_id, stage, status, result_text, started_at)
-           VALUES (?, ?, ?, ?, 'running', '', ?)`,
-        ).run(id, missionId, runnerId, stage, now);
+           VALUES (?, ?, ?, 'build', 'running', '', ?)`,
+        ).run(id, missionId, runnerId, now);
         db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, missionId);
         return getRun(id);
       });
@@ -342,18 +542,6 @@ export function openStore(path: string) {
         )
         .all(missionId) as { event: string }[];
       return rows.map(({ event }) => JSON.parse(event) as AgentStreamEvent);
-    },
-
-    /** The newest finished plan or spec. */
-    getPlan(missionId: string): string | null {
-      const row = db
-        .prepare(
-          `SELECT result_text AS plan FROM runs
-           WHERE mission_id = ? AND stage IN ('plan', 'spec') AND status = 'succeeded' AND result_text <> ''
-           ORDER BY started_at DESC LIMIT 1`,
-        )
-        .get(missionId) as { plan: string } | undefined;
-      return row?.plan ?? null;
     },
 
     /** The newest finished build since the last discard, or null. */

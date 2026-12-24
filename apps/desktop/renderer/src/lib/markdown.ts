@@ -86,7 +86,9 @@ export function parseInline(text: string): InlinePart[] {
   const parts: InlinePart[] = [];
   let end = 0;
   const plain = (piece: string) => {
-    if (piece) parts.push({ kind: 'text', text: piece.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1') });
+    if (!piece) return;
+    // Only the escapes that MISSION_SPEC.md uses, so that a Windows path keeps its backslashes.
+    parts.push({ kind: 'text', text: piece.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1').replace(/\\([#<>+*~`|-])/g, '$1') });
   };
   for (const match of text.matchAll(/`([^`]+)`|\*\*(?=\S)([\s\S]+?)\*\*/g)) {
     const [whole, code, strong] = match;

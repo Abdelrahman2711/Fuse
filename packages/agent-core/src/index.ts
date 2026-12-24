@@ -11,12 +11,22 @@ export {
   snapshotWorktree,
   worktreeDirectory,
 } from './git/worktree-manager.ts';
-export { buildIntakePrompt, parseIntakeQuestions, STANDARD_INTAKE_QUESTIONS } from './intake.ts';
+export { findExecutable } from './cli.ts';
+export { directOrder, type WorkspaceSummary } from './director/prompt-director.ts';
 export { scanHardware } from './local-brain/hardware.ts';
 export { getLocalEngineStatus } from './local-brain/status.ts';
-export { buildPrompt } from './prompts.ts';
+export {
+  createMentorEngine,
+  createMissionSpec,
+  lockMissionSpec,
+  type MentorEngine,
+  type MentorProvider,
+  renderMissionSpec,
+} from './mentor/mentor-engine.ts';
 export { createClaudeRunner } from './runners/claude-runner.ts';
+export { createCommandRunner, isClaudeCommand, locateCommand } from './runners/command-runner.ts';
 export { createOllamaRunner, startOllama, stopOllama } from './runners/ollama-runner.ts';
+export { createOpenCodeRunner } from './runners/opencode-runner.ts';
 export type { AgentRunner, RunRequest, RunResult } from './runners/types.ts';
 export { getTelemetrySnapshot } from './telemetry.ts';
 export { findChecks, runChecks } from './verify.ts';

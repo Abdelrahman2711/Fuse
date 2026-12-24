@@ -1,6 +1,7 @@
 import type {
-  AgentRunnerId,
   AgentStreamEvent,
+  EngineConfig,
+  EnginePermissions,
   FileDiffSummary,
   FuseIpcApi,
   LifecycleStage,
@@ -12,7 +13,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatIpcError } from './format.ts';
 
 /** What the page asked for and is still waiting on. */
-export type MissionActivity = 'sending' | 'starting' | 'stopping' | 'moving' | 'checking' | 'merging' | 'discarding';
+export type MissionActivity =
+  | 'sending'
+  | 'granting'
+  | 'starting'
+  | 'stopping'
+  | 'moving'
+  | 'checking'
+  | 'merging'
+  | 'discarding';
+
+/** How often the changes are read again while an engine works. */
+const LIVE_DIFF_MS = 1500;
 
 export interface MissionView {
   events: MissionEvent[];
@@ -82,6 +94,21 @@ export function useMission(
   useEffect(() => {
     if (!api) return;
     const known = new Set<string>();
+    const diffTimers = new Map<string, number>();
+    const refreshFiles = (id: string) => {
+      diffTimers.delete(id);
+      const request = requests.current.get(id);
+      api.getDiff(id).then(
+        (files) => {
+          // A full load has started since, and has newer changes.
+          if (requests.current.get(id) !== request) return;
+          setViews((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], files, filesError: null } } : prev));
+        },
+        () => {
+          // The next step of the run tries again.
+        },
+      );
+    };
     let waiting: AgentStreamEvent[] = [];
     let frame = 0;
     // An agent sends many small pieces of text. The page draws them once per frame.
@@ -114,11 +141,14 @@ export function useMission(
       if (event.type === 'done' || event.type === 'error') {
         void load(event.missionId);
         onChange(null);
+      } else if (event.type !== 'text' && viewsRef.current[event.missionId] && !diffTimers.has(event.missionId)) {
+        diffTimers.set(event.missionId, window.setTimeout(refreshFiles, LIVE_DIFF_MS, event.missionId));
       }
     });
     return () => {
       unsubscribe();
       cancelAnimationFrame(frame);
+      for (const timer of diffTimers.values()) clearTimeout(timer);
     };
   }, [api, load, onChange]);
 
@@ -144,14 +174,19 @@ export function useMission(
   }
 
   const actions = {
-    /** Saves a note. No agent reads it now. */
+    /** Saves a note. Nothing reads it now. */
     note: (text: string) => act('sending', (id, fuse) => fuse.postMissionMessage({ missionId: id, text })),
-    /** Starts an agent, after moving the mission to `stage` when one is given. */
-    run: (runnerId: AgentRunnerId, prompt: string, stage?: LifecycleStage) =>
+    /** The user has just allowed `config` to build this mission. */
+    grant: (config: EngineConfig, permissions: EnginePermissions) =>
+      act('granting', async (id, fuse) =>
+        onChange(await fuse.grantEnginePermission({ missionId: id, config, permissions })),
+      ),
+    /** Gives the Director an order, after moving the mission to `stage` when one is given. */
+    order: (order: string, stage?: LifecycleStage) =>
       act('starting', async (id, fuse) => {
         if (stage) onChange(await fuse.updateMissionStage({ missionId: id, stage }));
-        const result = await fuse.startRun(id, runnerId, prompt);
-        if (!result.started) throw new Error(result.warning.message);
+        const result = await fuse.sendDirectorOrder({ missionId: id, order });
+        if (!result.dispatched) throw new Error(result.warning.message);
       }),
     stop: (runId: string) => act('stopping', (_id, fuse) => fuse.cancelRun(runId)),
     move: (stage: LifecycleStage) =>

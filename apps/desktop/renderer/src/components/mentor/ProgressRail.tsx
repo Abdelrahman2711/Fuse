@@ -33,9 +33,7 @@ export function ProgressRail({ spec, specDrawerId, viewSpecButtonRef }: Progress
   function renderGroup(label: string, items: readonly (typeof SPEC_CHECKPOINTS)[number][]) {
     return (
       <div>
-        <h3 className="mb-1.5 text-micro font-medium tracking-wider text-mute uppercase">
-          {label}
-        </h3>
+        <h3 className="mb-1.5 text-micro font-medium text-dim">{label}</h3>
         <ul className="space-y-1">
           {items.map((checkpoint) => {
             const done = isCheckpointDone(spec, checkpoint.id);

@@ -2,11 +2,14 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import type { AgentStreamEvent, LowMemoryWarning } from '@fuse/shared';
 import { findExecutable } from '../cli.ts';
 import { availableMemory } from '../local-brain/memory.ts';
+import { describeProject, parseFiles, writeFiles } from './file-writer.ts';
 import type { AgentRunner, RunRequest, RunResult } from './types.ts';
 
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 const GIB = 1024 ** 3;
 const SAFETY_BUFFER_BYTES = 3 * GIB;
+/** Code has about three characters per token. Half of the context is kept for the answer. */
+const PROMPT_CHARS_PER_CONTEXT_TOKEN = 1.5;
 // Upper KV-cache estimate per token from routing.ts (qwen3.5:4b at 16-bit precision).
 const KV_CACHE_BYTES_PER_TOKEN = 32_768;
 // Cautious default when Ollama does not report a model's weight size (covers ~4B quantized weights).
@@ -37,14 +40,17 @@ const delay = (ms: number): Promise<void> =>
 const cleanErrorText = (text: string): string =>
   text.replace(/\s+/g, ' ').trim();
 
-/** Checks whether available RAM covers model weights, KV cache, and a 3 GiB safety buffer. */
+/** Model weights, KV cache, and a 3 GiB safety buffer. */
+export function requiredMemory(model: OllamaModelChoice): number {
+  const weightsBytes = model.modelSizeBytes ?? UNKNOWN_MODEL_SIZE_BYTES;
+  return weightsBytes + Math.max(0, model.contextTokens) * KV_CACHE_BYTES_PER_TOKEN + SAFETY_BUFFER_BYTES;
+}
+
 export function checkMemoryHeadroom(
   model: OllamaModelChoice,
   availableBytes: number,
 ): LowMemoryWarning | null {
-  const weightsBytes = model.modelSizeBytes ?? UNKNOWN_MODEL_SIZE_BYTES;
-  const contextBytes = Math.max(0, model.contextTokens) * KV_CACHE_BYTES_PER_TOKEN;
-  const requiredBytes = weightsBytes + contextBytes + SAFETY_BUFFER_BYTES;
+  const requiredBytes = requiredMemory(model);
   if (availableBytes >= requiredBytes) return null;
   return {
     modelId: model.modelId,
@@ -144,17 +150,18 @@ export function createOllamaRunner(
       let pendingText = '';
       let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-      const emitEvent = (type: AgentStreamEvent['type'], content: string) => {
+      const emitEvent = (type: AgentStreamEvent['type'], content: string, filePath?: string) => {
         if (terminated) return;
         if (type === 'done' || type === 'error') terminated = true;
-        request.emit({
+        const event: AgentStreamEvent = {
           missionId: request.missionId,
           runId: request.runId,
           runnerId: 'local-brain',
           type,
           content,
           timestamp: Date.now(),
-        });
+        };
+        request.emit(filePath === undefined ? event : { ...event, filePath });
       };
 
       const clearFlushTimer = () => {
@@ -195,8 +202,25 @@ export function createOllamaRunner(
         return { status: 'failed', text: '' };
       };
 
-      const finishSuccess = (): RunResult => {
+      const finishSuccess = async (): Promise<RunResult> => {
         flushPendingText();
+        if (request.access === 'edit') {
+          const { files, cutOff } = parseFiles(fullText);
+          if (files.length === 0) {
+            return finishError(
+              cutOff > 0
+                ? `${model.modelId} ran out of room before its first file was complete. Ask for a smaller step`
+                : `${model.modelId} answered without a file, so nothing changed. Name the file to create or change`,
+            );
+          }
+          try {
+            await writeFiles(request.cwd, files);
+          } catch (error) {
+            return finishError(error instanceof Error ? error.message : String(error));
+          }
+          for (const { path } of files) emitEvent('tool_use', 'Write', path);
+          if (cutOff > 0) emitEvent('status', 'The last file was cut off, so it was not written');
+        }
         emitEvent('done', '');
         return { status: 'succeeded', text: fullText };
       };
@@ -209,13 +233,18 @@ export function createOllamaRunner(
 
       let response: Response;
       try {
+        const room = model.contextTokens * PROMPT_CHARS_PER_CONTEXT_TOKEN - request.prompt.length;
+        const content =
+          request.access === 'edit'
+            ? `${request.prompt}\n\n${await describeProject(request.cwd, request.prompt, room)}`
+            : request.prompt;
         response = await fetch(`${endpoint}/api/chat`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             model: model.modelId,
             stream: true,
-            messages: [{ role: 'user', content: request.prompt }],
+            messages: [{ role: 'user', content }],
             options: { num_ctx: model.contextTokens },
           }),
           signal: request.signal,
@@ -332,7 +361,7 @@ export function createOllamaRunner(
           );
         }
         await reader.cancel().catch(() => {});
-        return finishSuccess();
+        return await finishSuccess();
       } catch {
         if (request.signal.aborted) return finishCancelled();
         return finishError(

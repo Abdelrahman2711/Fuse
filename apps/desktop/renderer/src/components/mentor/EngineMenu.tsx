@@ -1,8 +1,8 @@
 import type { BuildEngineType } from '@fuse/shared';
 import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import type { MentorEngineOption } from '../../lib/engines.ts';
 import { StatusDot } from '../StatusDot.tsx';
-import type { MentorEngineOption } from './MentorConversation.tsx';
 
 interface EngineMenuProps {
   currentEngine: BuildEngineType | null;

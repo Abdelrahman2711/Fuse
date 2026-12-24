@@ -4,7 +4,12 @@ Status: locked. Changes to this blueprint land on `main`.
 
 ## Product
 
-Fuse is a desktop command center for AI coding agents. It runs cloud agents and a built-in local model side by side, and moves each mission through one fixed lifecycle.
+Fuse is a technical co-founder on the desktop. It has two jobs:
+
+- **The Mentor** talks an idea through with the user, one checkpoint at a time, until there is a spec worth building.
+- **The Director** turns each of the user's orders into an exact prompt for the build engine, based on the locked spec, and shows that prompt and the changes it caused.
+
+The engine that writes the code is the user's choice: their own command-line agent, OpenCode, a local model, or later Fuse's own API. Fuse is not a form with fixed questions, and it never runs a command that the user did not allow.
 
 ### Launch phases
 
@@ -16,11 +21,32 @@ Fuse is a desktop command center for AI coding agents. It runs cloud agents and 
 ## From sign-in to a mission
 
 1. **Sign in** with Google or GitHub, once. The page opens in the system browser and returns to Fuse at `http://127.0.0.1:48291/auth/callback`, where Fuse listens only while a sign-in is open. The session is encrypted on the PC, so Fuse stays signed in after a restart and also opens offline.
-2. **"What is your idea?"** follows every sign-in, every start without a mission, and every New mission. The user picks the agent and the folder.
-3. **Questions.** The chosen agent reads the project and asks 3 or 4 questions about the idea, one at a time, with options and room for the user's own words. Any question can be skipped. When the agent cannot answer, a standard set follows with the reason.
-4. **Launch.** The idea and the answers are stored with the mission as its brief. Every agent run of that mission gets them.
+2. **"What is your idea?"** follows every sign-in, every start without a mission, and every New mission. The user picks the folder. Nothing in it is read.
+3. **The Mentor conversation** goes through 11 checkpoints. It asks, pushes back on vague answers, suggests, and records each decision in the spec, which the user can open at any time.
+4. **Spec lock.** The user locks the spec. Nothing changes it after that.
+5. **Build engine gate.** The user picks one of four engines and allows what it may do. Then the workspace opens at Build.
 
 Sign-in opens the app and nothing more for now: missions, projects, and output stay on the PC.
+
+### The 11 checkpoints
+
+| Stage | Checkpoints |
+| --- | --- |
+| Plan | 1 Core Problem & Audience, 2 One-Sentence Pitch & Differentiation, 3 MVP Scope (Must-Haves vs. Cut List), 4 User Journey & Core Flows, 5 Look, Feel & Brand Identity |
+| Spec | 6 Platform & Tech Stack, 7 AI, Agents & Integrations, 8 Auth, Data & Security, 9 Constraints, Hardware & Edge Cases, 10 Milestones & Build Order, 11 Final Blueprint Review & Spec Lock |
+
+The Mentor works without any engine: its guided questions are part of Fuse and run nothing. The user can link Claude Code, OpenCode, or Local Brain to write the Mentor's side. A linked engine gets the conversation only, with no project files and no tools. When it cannot answer, the guided question follows with the reason, so the conversation never dead-ends.
+
+### The build engine gate
+
+| Engine | What it needs |
+| --- | --- |
+| Connect Your MCP / Local Agent | A command that reads its instructions from standard input, and three permissions that start off |
+| Guided OpenCode Setup | OpenCode on the PC. Fuse looks it up in the PATH and does not run it. The same three permissions |
+| Local Open-Source Model (Local Brain) | Ollama, a model that fits in the free RAM with 3 GB to spare, and one confirmation |
+| Fuse Managed API (Tokens) | Coming next: a managed key pool with token metering. The types are in place, the service is not |
+
+The three permissions are: read and write files in the workspace, create an isolated worktree and branch, and run terminal commands. A build needs all three. They are stored per mission and engine. Without them, the main process starts nothing for that mission.
 
 ## Agent lifecycle
 
@@ -30,21 +56,28 @@ Every mission moves through five stages, in this order:
 
 | Stage | What happens | Opens when |
 | --- | --- | --- |
-| Plan | An agent reads the project and writes a plan. It cannot edit files. | Always |
-| Spec | Optional. An agent turns the plan into contracts and checks. It cannot edit files. | A plan finished |
-| Build | An agent edits the mission's worktree. | The user approved a plan or spec |
+| Plan | The Mentor conversation, checkpoints 1 to 5 | Always |
+| Spec | The Mentor conversation, checkpoints 6 to 11, and the lock | Checkpoint 5 is done |
+| Build | The Director briefs the engine, and the engine edits the mission's worktree | The spec is locked and a build engine is approved |
 | Verify | Fuse runs the project's own typecheck, build, and test scripts. | A build finished |
 | Ship | Fuse commits the worktree and brings the base branch up to it, or discards it. | Every check passed, and no file changed since |
 
 The main process enforces these gates. The rule is `stageBlocker` in `packages/shared/src/lifecycle.ts`, next to the stage names.
 
-A mission only moves through the button of its current stage. In the lifecycle bar, finished stages open for reading, and later stages stay locked.
+In the lifecycle bar, finished stages open for reading, and later stages stay locked. Discarding the changes returns a mission to Build, because its spec stays locked.
+
+### The Director
+
+- Every order becomes one prompt. It holds the order, the locked spec, a short summary of the workspace, and the checks that failed last.
+- The prompt is stored with the order. "Director Prompt & Live Diff" under each run shows it, together with the changes in the worktree while the engine works.
+- Fuse does not start a build by itself. The user presses Start build or sends an order.
 
 ### Running agents
 
-- **Claude** runs through the Claude Code CLI on the user's PC, with the user's own login. It gets the project's settings, not the user's personal hooks, plugins, or MCP servers.
-- **Local Brain** runs through Ollama. It answers with text only, so it can plan and write specs but not build.
-- Antigravity and Codex cannot run missions yet.
+- **Claude Code** runs through its CLI on the user's PC, with the user's own login. It gets the project's settings, not the user's personal hooks, plugins, or MCP servers.
+- **OpenCode** runs through its CLI with rules that Fuse sets, so a project's own config cannot loosen them.
+- **Any other command-line agent** gets the prompt on standard input. Fuse shows its output as text. An MCP server address is refused with the reason, because a server cannot build on its own.
+- **Local Brain** runs through Ollama and answers with whole files, which Fuse writes into the worktree.
 - One run per mission at a time. A run ends when it finishes, fails, or is stopped, and it never outlives Fuse.
 - Every run, its output, and the last checks are stored on the PC.
 
@@ -87,11 +120,13 @@ A native desktop app: an obsidian shell, one raised canvas, soft borders, and on
 ### Canvas: Command and Execution
 
 - Header: breadcrumb, 5-stage lifecycle switch, live telemetry pill, window buttons
-- Start screen with quick start actions when no mission is open
-- Active mission stream: agent runs as they happen, with their steps, terminal output, and diffs
-- Changed files and check results of the mission
+- Start screen with "What is your idea?" when no mission is open
+- Plan and Spec: the Mentor conversation, the checkpoint progress, and the spec drawer
+- After the lock: the build engine gate
+- Build: orders, engine runs as they happen, and the Director Prompt & Live Diff toggle
+- Verify and Ship: changed files and check results
 - Next step bar: what this stage still needs, and the button that moves on
-- Floating command dock with an agent selector, the current git branch, and Send or Stop
+- Floating command dock with the approved engine, the current git branch, and Send or Stop
 
 ### Slide-over drawer: Hardware and Local Brain
 
@@ -101,12 +136,12 @@ A native desktop app: an obsidian shell, one raised canvas, soft borders, and on
 
 ## Hybrid local/cloud architecture
 
-- **Cloud agents:** Claude, Antigravity, Codex, and others.
-- **Local Brain:** a built-in local model for Free-tier users.
+- **Cloud agents:** Claude Code, OpenCode, and any other command-line agent the user has.
+- **Local Brain:** a local model for Free-tier users.
 
 ### Local Brain routing
 
-The PC Spec Scanner detects the hardware, and Fuse picks one of two engines automatically.
+The PC Spec Scanner detects the hardware, and Fuse recommends one of two engines. Builds and the Mentor use Ollama for now, whatever the recommendation is.
 
 | Order | Engine | Used when |
 | --- | --- | --- |
