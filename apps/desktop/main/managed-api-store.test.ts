@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
-import type { ApiProviderId, FuseAgentRole } from '@fuse/shared';
+import type { PoolProviderId, FuseAgentRole } from '@fuse/shared';
 import type { Cipher } from './auth.ts';
 import { openStore } from './db/index.ts';
 import { createManagedApiStore } from './managed-api-store.ts';
@@ -18,7 +18,7 @@ function setup(t: TestContext, use: Cipher | null = cipher) {
   const store = openStore(':memory:');
   t.after(() => store.close());
   const vault = createManagedApiStore(store.db, use);
-  const add = (provider: ApiProviderId, rawKeys: string[], accountId: string | null = null) =>
+  const add = (provider: PoolProviderId, rawKeys: string[], accountId: string | null = null) =>
     vault.importKeys({ provider, rawKeys, accountId });
   return { store, vault, add };
 }
@@ -92,7 +92,7 @@ test('usage is summed for this session and for today, and outlives its mission',
   store.addWorkspace('/w');
   const { id } = addMission(store, '/w');
   const now = Date.now();
-  const use = (provider: ApiProviderId, role: FuseAgentRole, inputTokens: number, outputTokens: number, createdAt: number) =>
+  const use = (provider: PoolProviderId, role: FuseAgentRole, inputTokens: number, outputTokens: number, createdAt: number) =>
     vault.addUsage({ keyId: 'k', missionId: id, role, provider, model: 'm', inputTokens, outputTokens, estimated: false, createdAt });
   use('nvidia', 'builder', 100, 20, now + 1000);
   use('groq', 'mentor', 7, 3, now + 1000);

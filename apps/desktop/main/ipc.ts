@@ -12,11 +12,13 @@ import {
   type FuseAuthInvokeApi,
   type FuseInvokeApi,
   type FuseManagedInvokeApi,
+  type FusePersonasApi,
   type HardwareProfile,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
   IPC_KEY_UPDATE_CHANNEL,
   IPC_MANAGED_API_CHANNELS,
+  IPC_PERSONA_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
   MISSION_MESSAGE_MAX_LENGTH,
@@ -28,6 +30,7 @@ import { createExecution } from './execution.ts';
 import { createManagedApi } from './managed-api.ts';
 import { createManagedApiStore } from './managed-api-store.ts';
 import { createMentor } from './mentor.ts';
+import { createPersonas } from './personas.ts';
 import { createAuthHandlers, systemCipher } from './sign-in.ts';
 import { requireText } from './text.ts';
 
@@ -175,6 +178,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
   handleAll<FuseManagedInvokeApi>(IPC_MANAGED_API_CHANNELS, managedApi.handlers);
+  handleAll<FusePersonasApi>(IPC_PERSONA_CHANNELS, createPersonas(store));
   handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
   return {
     async shutdown() {

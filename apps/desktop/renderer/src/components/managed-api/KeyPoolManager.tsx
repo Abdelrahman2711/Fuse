@@ -1,9 +1,9 @@
 import {
-  API_PROVIDER_IDS,
+  POOL_PROVIDER_IDS,
   API_PROVIDER_NAMES,
   type ApiKeyEntry,
   type ApiKeyStatus,
-  type ApiProviderId,
+  type PoolProviderId,
   type ImportKeysInput,
   type ImportKeysResult,
   type KeyHealthCheckResult,
@@ -18,12 +18,12 @@ export interface KeyPoolManagerProps {
   /** Every key in the vault, oldest first. */
   keys: ApiKeyEntry[];
   /** The check that runs now, or null. */
-  check: { provider: ApiProviderId; done: number; total: number } | null;
+  check: { provider: PoolProviderId; done: number; total: number } | null;
   /** The latest check result of each key, by key id. */
   results: ReadonlyMap<string, KeyHealthCheckResult>;
   /** All four reject with a readable Error. */
   onImport(input: ImportKeysInput): Promise<ImportKeysResult>;
-  onVerify(provider: ApiProviderId): Promise<void>;
+  onVerify(provider: PoolProviderId): Promise<void>;
   onToggle(keyId: string, enabled: boolean): Promise<void>;
   onRemove(keyId: string): Promise<void>;
 }
@@ -182,7 +182,7 @@ function ProviderKeys({
   onVerify,
   onToggle,
   onRemove,
-}: KeyPoolManagerProps & { provider: ApiProviderId }) {
+}: KeyPoolManagerProps & { provider: PoolProviderId }) {
   const [text, setText] = useState('');
   const [accountId, setAccountId] = useState('');
   const [importing, setImporting] = useState(false);
@@ -329,14 +329,14 @@ function ProviderKeys({
 }
 
 export function KeyPoolManager(props: KeyPoolManagerProps) {
-  const [provider, setProvider] = useState<ApiProviderId>('nvidia');
+  const [provider, setProvider] = useState<PoolProviderId>('nvidia');
   const panelId = useId();
 
   function handleTabKey(event: KeyboardEvent<HTMLDivElement>) {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const next = API_PROVIDER_IDS.at((API_PROVIDER_IDS.indexOf(provider) + step) % API_PROVIDER_IDS.length);
+    const next = POOL_PROVIDER_IDS.at((POOL_PROVIDER_IDS.indexOf(provider) + step) % POOL_PROVIDER_IDS.length);
     if (!next) return;
     setProvider(next);
     document.getElementById(`${panelId}-${next}`)?.focus();
@@ -346,7 +346,7 @@ export function KeyPoolManager(props: KeyPoolManagerProps) {
     <section aria-label="API keys" className="card space-y-4 px-4 pt-3 pb-4 shadow-specular">
       <h3 className="flex h-7 items-center font-medium">API keys</h3>
       <div role="tablist" aria-label="Provider" onKeyDown={handleTabKey} className="flex gap-1">
-        {API_PROVIDER_IDS.map((id) => {
+        {POOL_PROVIDER_IDS.map((id) => {
           const selected = id === provider;
           const active = props.keys.filter((key) => key.provider === id && key.status === 'active').length;
           return (

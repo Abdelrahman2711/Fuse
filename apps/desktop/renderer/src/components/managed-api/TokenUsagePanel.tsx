@@ -1,6 +1,6 @@
 import {
   AGENT_ROLE_NAMES,
-  API_PROVIDER_IDS,
+  POOL_PROVIDER_IDS,
   API_PROVIDER_NAMES,
   FUSE_AGENT_ROLES,
   type TokenUsageSummary,
@@ -57,7 +57,7 @@ export function TokenUsagePanel({ usage }: { usage: TokenUsageSummary }) {
           <Shares
             label="Today by provider"
             total={dailyTotalTokens}
-            rows={API_PROVIDER_IDS.map((id) => ({ name: API_PROVIDER_NAMES[id], tokens: byProvider[id] }))}
+            rows={POOL_PROVIDER_IDS.map((id) => ({ name: API_PROVIDER_NAMES[id], tokens: byProvider[id] }))}
           />
           <Shares
             label="Today by role"

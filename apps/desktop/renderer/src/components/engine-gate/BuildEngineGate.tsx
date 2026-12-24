@@ -1,5 +1,5 @@
 import {
-  API_PROVIDER_IDS,
+  POOL_PROVIDER_IDS,
   API_PROVIDER_NAMES,
   type ApiKeyEntry,
   type BuildEngineType,
@@ -248,7 +248,7 @@ export function BuildEngineGate({
         ? `${activeKeys.length} active ${activeKeys.length === 1 ? 'key' : 'keys'}`
         : 'No active key';
   const managedProviders = listNames.format(
-    API_PROVIDER_IDS.filter((id) => activeKeys.some(({ provider }) => provider === id)).map(
+    POOL_PROVIDER_IDS.filter((id) => activeKeys.some(({ provider }) => provider === id)).map(
       (id) => API_PROVIDER_NAMES[id],
     ),
   );

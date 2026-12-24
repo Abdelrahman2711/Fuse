@@ -8,6 +8,7 @@ import type {
   VerifyResult,
   WorktreeInfo,
 } from './execution.ts';
+import type { FusePersonasApi } from './fuse-network.ts';
 import type { HardwareProfile } from './hardware.ts';
 import type { LocalEngineStatus } from './local-engine.ts';
 import type { FuseManagedApi, FuseManagedInvokeApi } from './managed-api.ts';
@@ -31,6 +32,8 @@ export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
 export interface FuseIpcApi {
   auth: FuseAuthApi;
   managedApi: FuseManagedApi;
+  /** The three names the user knows Fuse by. */
+  personas: FusePersonasApi;
 
   /** Runs a fresh scan. Can take a few seconds. */
   scanHardware(): Promise<HardwareProfile>;
@@ -124,7 +127,7 @@ export interface FuseIpcApi {
 }
 
 /** The request/response half of the contract. The main process must implement every one. */
-export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'managedApi' | 'onTelemetry' | 'onRunEvent'>;
+export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'managedApi' | 'personas' | 'onTelemetry' | 'onRunEvent'>;
 
 export const IPC_INVOKE_CHANNELS = {
   scanHardware: 'hardware:scan',
@@ -174,6 +177,12 @@ export const IPC_MANAGED_API_CHANNELS = {
   verifyPool: 'managedApi:verifyPool',
   getUsageSummary: 'managedApi:getUsageSummary',
 } as const satisfies Record<keyof FuseManagedInvokeApi, string>;
+
+export const IPC_PERSONA_CHANNELS = {
+  list: 'personas:list',
+  rename: 'personas:rename',
+  resetNames: 'personas:resetNames',
+} as const satisfies Record<keyof FusePersonasApi, string>;
 
 export const IPC_AUTH_CALLBACK_CHANNEL = 'auth:onCallback';
 export const IPC_TELEMETRY_CHANNEL = 'telemetry:snapshot';

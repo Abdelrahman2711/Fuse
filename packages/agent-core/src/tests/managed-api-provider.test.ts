@@ -4,7 +4,7 @@ import {
   DEFAULT_ROLE_ROUTING,
   PROVIDER_ENDPOINTS,
   type ApiKeyEntry,
-  type ApiProviderId,
+  type PoolProviderId,
   type KeyHealthCheckResult,
   type ModelRoute,
   type TokenUsageRecord,
@@ -25,7 +25,7 @@ interface StoredKey {
 
 function makeKey(
   id: string,
-  provider: ApiProviderId,
+  provider: PoolProviderId,
   overrides: Partial<ApiKeyEntry> = {},
 ): ApiKeyEntry {
   return {

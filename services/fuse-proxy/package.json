@@ -1,0 +1,14 @@
+{
+  "name": "@fuse/proxy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": { "@fuse/shared": "0.0.0" },
+  "devDependencies": { "wrangler": "^4.177.0" }
+}

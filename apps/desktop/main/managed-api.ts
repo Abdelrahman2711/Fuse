@@ -1,5 +1,5 @@
 import { createManagedApiKeyPool, createManagedApiProvider } from '@fuse/agent-core';
-import { API_PROVIDER_IDS, type FuseManagedInvokeApi, type KeyUpdate } from '@fuse/shared';
+import { POOL_PROVIDER_IDS, type FuseManagedInvokeApi, type KeyUpdate } from '@fuse/shared';
 import type { ManagedApiStore } from './managed-api-store.ts';
 
 const PLAN_MAX_OUTPUT_TOKENS = 4096;
@@ -35,7 +35,7 @@ export function createManagedApi(store: ManagedApiStore, send: (update: KeyUpdat
       return store.get(keyId);
     },
     verifyPool: async (providerId) => {
-      if (providerId !== undefined && !API_PROVIDER_IDS.includes(providerId)) throw new Error('That provider does not exist.');
+      if (providerId !== undefined && !POOL_PROVIDER_IDS.includes(providerId)) throw new Error('That provider does not exist.');
       if (checking) throw new Error('A check is running already.');
       checking = true;
       try {

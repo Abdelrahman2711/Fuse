@@ -13,6 +13,12 @@ release/
 .env
 .env.*
 !.env.example
+.dev.vars
+
+# API key lists. They belong in the proxy's secrets, never in git
+*.keys.txt
+keys.local.txt
+*-keys.txt
 
 # SQLite
 *.db

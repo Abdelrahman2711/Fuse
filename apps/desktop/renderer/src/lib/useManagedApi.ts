@@ -1,6 +1,6 @@
 import type {
   ApiKeyEntry,
-  ApiProviderId,
+  PoolProviderId,
   FuseManagedApi,
   ImportKeysInput,
   ImportKeysResult,
@@ -31,7 +31,7 @@ export function useManagedApi(api: FuseManagedApi) {
   const [keys, setKeys] = useState<ApiKeyEntry[] | null>(null);
   const [usage, setUsage] = useState<TokenUsageSummary | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [check, setCheck] = useState<{ provider: ApiProviderId; done: number; total: number } | null>(null);
+  const [check, setCheck] = useState<{ provider: PoolProviderId; done: number; total: number } | null>(null);
   const [results, setResults] = useState<ReadonlyMap<string, KeyHealthCheckResult>>(new Map());
 
   const reload = useCallback(async () => {
@@ -89,7 +89,7 @@ export function useManagedApi(api: FuseManagedApi) {
       setKeys(result.keys);
       return result;
     },
-    async onVerify(provider: ApiProviderId): Promise<void> {
+    async onVerify(provider: PoolProviderId): Promise<void> {
       const total = (keys ?? []).filter((key) => key.provider === provider && key.status !== 'disabled').length;
       setCheck({ provider, done: 0, total });
       // A result from an earlier check would look like one from this check.

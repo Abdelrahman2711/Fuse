@@ -11,6 +11,7 @@ import type {
   EngineConfig,
   EnginePermissionGrant,
   EnginePermissions,
+  FusePersonaId,
   HardwareProfile,
   LifecycleStage,
   MentorMessage,
@@ -153,6 +154,16 @@ const SCHEMA_V4 = `
   PRAGMA user_version = 4;
 `;
 
+/** The names the user gave the personas. Without a row, a persona has its default name. */
+const SCHEMA_V5 = `
+  CREATE TABLE fuse_personas (
+    id TEXT PRIMARY KEY,
+    custom_name TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  PRAGMA user_version = 5;
+`;
+
 const RUN_COLUMNS = `id, mission_id AS missionId, runner_id AS runnerId, stage, status,
   started_at AS startedAt, ended_at AS endedAt`;
 
@@ -203,13 +214,14 @@ export function openStore(path: string) {
 
   transaction(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (typeof version !== 'number' || version > 4) {
+    if (typeof version !== 'number' || version > 5) {
       throw new Error('This Fuse database was created by a newer version of Fuse.');
     }
     if (version < 1) db.exec(SCHEMA_V1);
     if (version < 2) db.exec(SCHEMA_V2);
     if (version < 3) db.exec(SCHEMA_V3);
     if (version < 4) db.exec(SCHEMA_V4);
+    if (version < 5) db.exec(SCHEMA_V5);
   });
 
   function getMission(id: string): MissionSession {
@@ -634,6 +646,20 @@ export function openStore(path: string) {
           .prepare("SELECT 1 FROM managed_api_keys WHERE status = 'active' OR (status = 'cooldown' AND cooldown_until <= ?)")
           .get(Date.now()) !== undefined
       );
+    },
+
+    /** By persona. Only those that the user renamed. */
+    listPersonaNames(): Map<string, string> {
+      const rows = db.prepare('SELECT id, custom_name AS name FROM fuse_personas').all() as { id: string; name: string }[];
+      return new Map(rows.map(({ id, name }) => [id, name]));
+    },
+
+    renamePersona(id: FusePersonaId, customName: string): void {
+      db.prepare('INSERT OR REPLACE INTO fuse_personas VALUES (?, ?, ?)').run(id, customName, new Date().toISOString());
+    },
+
+    resetPersonaNames(): void {
+      db.exec('DELETE FROM fuse_personas');
     },
 
     saveHardwareScan(profile: HardwareProfile): void {

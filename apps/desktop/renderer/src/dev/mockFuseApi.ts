@@ -3,12 +3,16 @@ import {
   type AgentRun,
   type AgentStreamEvent,
   type ApiKeyEntry,
-  type ApiProviderId,
+  type PoolProviderId,
   type AuthCallback,
+  DEFAULT_PERSONAS,
+  FUSE_PERSONA_IDS,
   type FileDiffSummary,
   type FuseAuthApi,
   type FuseIpcApi,
   type FuseManagedApi,
+  type FusePersonaConfig,
+  type FusePersonasApi,
   type HardwareProfile,
   type KeyHealthCheckResult,
   type KeyUpdate,
@@ -335,7 +339,7 @@ function createMockAuth(): FuseAuthApi {
   };
 }
 
-const SAMPLE_KEYS: [ApiProviderId, string, ApiKeyEntry['status'], number][] = [
+const SAMPLE_KEYS: [PoolProviderId, string, ApiKeyEntry['status'], number][] = [
   ['nvidia', 'nvapi-...a4f2', 'active', 18_240],
   ['nvidia', 'nvapi-...9c01', 'cooldown', 41_800],
   ['nvidia', 'nvapi-...77de', 'invalid', 0],
@@ -426,7 +430,7 @@ function createMockManagedApi(): FuseManagedApi {
       return results;
     },
     async getUsageSummary() {
-      const total = (provider: ApiProviderId) =>
+      const total = (provider: PoolProviderId) =>
         keys.filter((key) => key.provider === provider).reduce((sum, key) => sum + key.tokensUsedToday, 0);
       const byProvider = { nvidia: total('nvidia'), groq: total('groq'), mistral: total('mistral'), cloudflare: total('cloudflare') };
       const daily = Object.values(byProvider).reduce((sum, tokens) => sum + tokens, 0);
@@ -443,6 +447,25 @@ function createMockManagedApi(): FuseManagedApi {
     onKeyUpdate(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+  };
+}
+
+/** Keeps the names until a reload. */
+function createMockPersonas(): FusePersonasApi {
+  let personas: FusePersonaConfig[] = FUSE_PERSONA_IDS.map((id) => ({ ...DEFAULT_PERSONAS[id] }));
+  return {
+    list: async () => personas,
+    async rename({ id, customName }) {
+      await delay(200);
+      const name = customName.trim();
+      if (!name) throw new Error('The name cannot be empty.');
+      personas = personas.map((persona) => (persona.id === id ? { ...persona, customName: name } : persona));
+      return personas;
+    },
+    async resetNames() {
+      personas = personas.map((persona) => ({ ...persona, customName: persona.defaultName }));
+      return personas;
     },
   };
 }
@@ -683,6 +706,7 @@ export function createMockFuseApi(): FuseIpcApi {
   return {
     auth: createMockAuth(),
     managedApi: createMockManagedApi(),
+    personas: createMockPersonas(),
     async scanHardware() {
       if (scanPromise) return scanPromise;
       scanPromise = (async () => {

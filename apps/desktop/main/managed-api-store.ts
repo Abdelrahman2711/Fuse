@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
-  API_PROVIDER_IDS,
+  POOL_PROVIDER_IDS,
   type ApiKeyEntry,
-  type ApiProviderId,
+  type PoolProviderId,
   FUSE_AGENT_ROLES,
   type FuseAgentRole,
   type ImportKeysInput,
@@ -17,7 +17,7 @@ const IMPORT_MAX_KEYS = 1000;
 /** Printable characters without a space, as an HTTP header needs them. */
 const KEY_FORMAT = /^[\x21-\x7e]{16,512}$/;
 /** Keys that say whose they are. A key of one provider must never be sent to another. */
-const KEY_PREFIXES: Partial<Record<ApiProviderId, string>> = { nvidia: 'nvapi-', groq: 'gsk_' };
+const KEY_PREFIXES: Partial<Record<PoolProviderId, string>> = { nvidia: 'nvapi-', groq: 'gsk_' };
 const ACCOUNT_ID_FORMAT = /^[0-9a-f]{32}$/i;
 
 const KEY_COLUMNS = `id, provider, label, masked_key AS maskedKey, account_id AS accountId, status,
@@ -81,7 +81,7 @@ export function createManagedApiStore(db: DatabaseSync, cipher: Cipher | null) {
     /** Skips keys that the vault has already. Nothing is stored when the operating system cannot encrypt. */
     importKeys(input: ImportKeysInput): ImportKeysResult {
       const { provider, rawKeys } = input;
-      if (!API_PROVIDER_IDS.includes(provider)) throw new Error('That provider does not exist.');
+      if (!POOL_PROVIDER_IDS.includes(provider)) throw new Error('That provider does not exist.');
       if (!Array.isArray(rawKeys) || !rawKeys.every((key) => typeof key === 'string')) throw new Error('Add at least one key.');
       if (rawKeys.length > IMPORT_MAX_KEYS) throw new Error(`Add at most ${IMPORT_MAX_KEYS} keys at once.`);
       const accountId = readAccountId(input);
@@ -160,12 +160,12 @@ export function createManagedApiStore(db: DatabaseSync, cipher: Cipher | null) {
           `SELECT provider, role, sum(input_tokens + output_tokens) AS tokens
            FROM token_usage_ledger WHERE created_at >= ? GROUP BY provider, role`,
         )
-        .all(startOfToday()) as { provider: ApiProviderId; role: FuseAgentRole; tokens: number }[];
+        .all(startOfToday()) as { provider: PoolProviderId; role: FuseAgentRole; tokens: number }[];
       return {
         sessionInputTokens: Number(session?.input),
         sessionOutputTokens: Number(session?.output),
         dailyTotalTokens: today.reduce((sum, { tokens }) => sum + tokens, 0),
-        byProvider: totals(API_PROVIDER_IDS, today.map(({ provider, tokens }) => ({ id: provider, tokens }))),
+        byProvider: totals(POOL_PROVIDER_IDS, today.map(({ provider, tokens }) => ({ id: provider, tokens }))),
         byRole: totals(FUSE_AGENT_ROLES, today.map(({ role, tokens }) => ({ id: role, tokens }))),
         remainingBalance: null,
       };

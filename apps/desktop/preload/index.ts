@@ -4,12 +4,14 @@ import {
   type FuseInvokeApi,
   type FuseIpcApi,
   type FuseManagedInvokeApi,
+  type FusePersonasApi,
   type AgentStreamEvent,
   IPC_AUTH_CALLBACK_CHANNEL,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
   IPC_KEY_UPDATE_CHANNEL,
   IPC_MANAGED_API_CHANNELS,
+  IPC_PERSONA_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   IPC_TELEMETRY_CHANNEL,
   type KeyUpdate,
@@ -31,6 +33,11 @@ const invokeManaged =
   <Method extends keyof FuseManagedInvokeApi>(method: Method) =>
   (...args: Parameters<FuseManagedInvokeApi[Method]>) =>
     ipcRenderer.invoke(IPC_MANAGED_API_CHANNELS[method], ...args);
+
+const invokePersonas =
+  <Method extends keyof FusePersonasApi>(method: Method) =>
+  (...args: Parameters<FusePersonasApi[Method]>) =>
+    ipcRenderer.invoke(IPC_PERSONA_CHANNELS[method], ...args);
 
 /** Forwards one push channel and returns the unsubscribe function. */
 const subscribe =
@@ -59,6 +66,11 @@ const api: FuseIpcApi = {
     verifyPool: invokeManaged('verifyPool'),
     getUsageSummary: invokeManaged('getUsageSummary'),
     onKeyUpdate: subscribe<KeyUpdate>(IPC_KEY_UPDATE_CHANNEL),
+  },
+  personas: {
+    list: invokePersonas('list'),
+    rename: invokePersonas('rename'),
+    resetNames: invokePersonas('resetNames'),
   },
   scanHardware: invoke('scanHardware'),
   getLocalEngineStatus: invoke('getLocalEngineStatus'),

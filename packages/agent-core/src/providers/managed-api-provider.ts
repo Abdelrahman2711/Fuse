@@ -3,7 +3,7 @@ import {
   DEFAULT_ROLE_ROUTING,
   PROVIDER_ENDPOINTS,
   type ApiKeyEntry,
-  type ApiProviderId,
+  type PoolProviderId,
   type FuseAgentRole,
   type KeyHealthCheckResult,
   type ModelRoute,
@@ -33,7 +33,7 @@ export interface ManagedApiKeyPool {
   /** Every key as it is now: an ended cooldown reads as `active`, and yesterday's numbers read as 0. */
   list(): ApiKeyEntry[];
   /** The least recently used active key of the provider that is not in `skip`, or null. Counts as used at once. */
-  acquire(provider: ApiProviderId, skip?: ReadonlySet<string>): ApiKeyEntry | null;
+  acquire(provider: PoolProviderId, skip?: ReadonlySet<string>): ApiKeyEntry | null;
   reportSuccess(keyId: string, tokens: number): void;
   /** `httpStatus` is null when no answer came. `retryAfterMs` is null when the provider sent none. */
   reportFailure(keyId: string, httpStatus: number | null, retryAfterMs: number | null): void;
@@ -88,7 +88,7 @@ export interface ManagedApiProvider {
   verifyKey(keyId: string): Promise<KeyHealthCheckResult>;
   /** Null checks every provider. Skips disabled keys. `onResult` fires as each key is done. */
   verifyPool(
-    provider: ApiProviderId | null,
+    provider: PoolProviderId | null,
     onResult?: (result: KeyHealthCheckResult) => void,
   ): Promise<KeyHealthCheckResult[]>;
 }
@@ -133,7 +133,7 @@ function compareLru(
 }
 
 /** The chat URL of a provider, with `{accountId}` filled in for Cloudflare. Throws when Cloudflare has no account ID. */
-export function chatCompletionsUrl(provider: ApiProviderId, accountId: string | null): string {
+export function chatCompletionsUrl(provider: PoolProviderId, accountId: string | null): string {
   const base = PROVIDER_ENDPOINTS[provider];
   if (provider !== 'cloudflare') {
     return `${base}/chat/completions`;
@@ -162,7 +162,7 @@ export function createManagedApiKeyPool(
       return store.list().map((entry) => normalizeEntry(entry, nowMs));
     },
 
-    acquire(provider: ApiProviderId, skip?: ReadonlySet<string>): ApiKeyEntry | null {
+    acquire(provider: PoolProviderId, skip?: ReadonlySet<string>): ApiKeyEntry | null {
       const nowMs = now();
       const candidates = store
         .list()
@@ -334,7 +334,7 @@ function promptCharCount(messages: ChatMessage[]): number {
 }
 
 function findShipModel(
-  provider: ApiProviderId,
+  provider: PoolProviderId,
   routing: Record<FuseAgentRole, RoleRoutingRule>,
 ): string {
   const candidates = [
@@ -947,7 +947,7 @@ export function createManagedApiProvider(options: ManagedApiProviderOptions): Ma
   };
 
   const verifyPool = async (
-    provider: ApiProviderId | null,
+    provider: PoolProviderId | null,
     onResult?: (result: KeyHealthCheckResult) => void,
   ): Promise<KeyHealthCheckResult[]> => {
     const targets = options.pool

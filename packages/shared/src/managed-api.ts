@@ -1,10 +1,12 @@
+import type { FuseAgentRole } from './fuse-network.ts';
+
 /** The key pool behind the Fuse Managed API engine. All four providers speak the OpenAI chat protocol. */
 
 /** In fallback order. */
-export const API_PROVIDER_IDS = ['nvidia', 'groq', 'mistral', 'cloudflare'] as const;
-export type ApiProviderId = (typeof API_PROVIDER_IDS)[number];
+export const POOL_PROVIDER_IDS = ['nvidia', 'groq', 'mistral', 'cloudflare'] as const;
+export type PoolProviderId = (typeof POOL_PROVIDER_IDS)[number];
 
-export const API_PROVIDER_NAMES: Record<ApiProviderId, string> = {
+export const API_PROVIDER_NAMES: Record<PoolProviderId, string> = {
   nvidia: 'NVIDIA NIM',
   groq: 'Groq',
   mistral: 'Mistral',
@@ -12,15 +14,12 @@ export const API_PROVIDER_NAMES: Record<ApiProviderId, string> = {
 };
 
 /** Base URLs without a trailing slash. `{accountId}` stands for the account that the key belongs to. */
-export const PROVIDER_ENDPOINTS: Record<ApiProviderId, string> = {
+export const PROVIDER_ENDPOINTS: Record<PoolProviderId, string> = {
   nvidia: 'https://integrate.api.nvidia.com/v1',
   groq: 'https://api.groq.com/openai/v1',
   mistral: 'https://api.mistral.ai/v1',
   cloudflare: 'https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1',
 };
-
-export const FUSE_AGENT_ROLES = ['mentor', 'director', 'builder', 'verifier', 'ship'] as const;
-export type FuseAgentRole = (typeof FUSE_AGENT_ROLES)[number];
 
 export const AGENT_ROLE_NAMES: Record<FuseAgentRole, string> = {
   mentor: 'Mentor',
@@ -42,7 +41,7 @@ export type ApiKeyStatus = 'active' | 'cooldown' | 'exhausted' | 'invalid' | 'di
 /** A key without its secret, which never leaves the main process. */
 export interface ApiKeyEntry {
   id: string;
-  provider: ApiProviderId;
+  provider: PoolProviderId;
   /** For example "Key 12" */
   label: string;
   /** The start and the last four characters, for example "nvapi-...a4f2" */
@@ -63,7 +62,7 @@ export interface ApiKeyEntry {
 }
 
 export interface ModelRoute {
-  provider: ApiProviderId;
+  provider: PoolProviderId;
   /** As the provider spells it. */
   model: string;
 }
@@ -134,7 +133,7 @@ export interface TokenUsageRecord {
   /** Null for a request that belongs to no mission, such as a key check. */
   missionId: string | null;
   role: FuseAgentRole;
-  provider: ApiProviderId;
+  provider: PoolProviderId;
   model: string;
   inputTokens: number;
   outputTokens: number;
@@ -151,7 +150,7 @@ export interface TokenUsageSummary {
   /** Input and output, since midnight, local time. */
   dailyTotalTokens: number;
   /** Shares of `dailyTotalTokens`. */
-  byProvider: Record<ApiProviderId, number>;
+  byProvider: Record<PoolProviderId, number>;
   /** Shares of `dailyTotalTokens`. */
   byRole: Record<FuseAgentRole, number>;
   /** Tokens left on the user's Fuse plan. Null while there is no plan: leave it out of the UI. */
@@ -160,7 +159,7 @@ export interface TokenUsageSummary {
 
 export interface KeyHealthCheckResult {
   keyId: string;
-  provider: ApiProviderId;
+  provider: PoolProviderId;
   /** True when the key can be used now. */
   ok: boolean;
   /** Null when no answer came. */
@@ -171,7 +170,7 @@ export interface KeyHealthCheckResult {
 }
 
 export interface ImportKeysInput {
-  provider: ApiProviderId;
+  provider: PoolProviderId;
   /** One key per item. Empty items are skipped. */
   rawKeys: string[];
   /** Required for Cloudflare, null for the others. */
@@ -204,7 +203,7 @@ export interface FuseManagedApi {
   removeKey(keyId: string): Promise<ApiKeyEntry[]>;
   toggleKey(keyId: string, enabled: boolean): Promise<ApiKeyEntry>;
   /** Sends one tiny request with every key that is not disabled, of one provider or of all. */
-  verifyPool(provider?: ApiProviderId): Promise<KeyHealthCheckResult[]>;
+  verifyPool(provider?: PoolProviderId): Promise<KeyHealthCheckResult[]>;
   getUsageSummary(): Promise<TokenUsageSummary>;
   /** Fires when a key's status or numbers change. Returns the unsubscribe function. */
   onKeyUpdate(listener: (update: KeyUpdate) => void): () => void;
