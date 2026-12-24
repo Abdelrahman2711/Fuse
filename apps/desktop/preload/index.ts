@@ -23,6 +23,7 @@ const api: FuseIpcApi = {
   listMissionEvents: invoke('listMissionEvents'),
   postMissionMessage: invoke('postMissionMessage'),
   listAgents: invoke('listAgents'),
+  controlWindow: invoke('controlWindow'),
   onTelemetry: (listener) => {
     const handler = (_event: IpcRendererEvent, snapshot: TelemetrySnapshot) => listener(snapshot);
     ipcRenderer.on(IPC_TELEMETRY_CHANNEL, handler);

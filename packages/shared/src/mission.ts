@@ -40,6 +40,8 @@ export interface Workspace {
   path: string;
   /** Folder name, for display. */
   name: string;
+  /** The checked-out git branch. Null outside a repository and on a detached HEAD. */
+  branch: string | null;
 }
 
 interface MissionEventBase {

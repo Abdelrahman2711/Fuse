@@ -1,18 +1,44 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
 
-/* Locked Cobalt / Electric Blue tokens. Source of truth: AGENTS.md. */
+/* Locked Obsidian & Cobalt tokens. Source of truth: AGENTS.md. */
 @theme {
-  --color-chassis: #0b0f17;
-  --color-surface: #121826;
-  --color-edge: #1e293b;
+  --color-shell: #050507;
+  --color-canvas: #0c0e12;
+  --color-card: #11141b;
+  --color-raised: #12151c;
+  --color-well: #080a0e;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.12);
+  --color-hover: rgb(255 255 255 / 0.04);
+  --color-ink: #f4f5f7;
+  --color-dim: #9ca3af;
+  --color-mute: #6b7280;
   --color-cobalt: #2563eb;
-  --color-electric: #3b82f6;
-  --font-sans:
-    'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Inter',
-    'Roboto', 'Helvetica Neue', Arial, sans-serif;
-  --font-mono:
-    'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', 'SFMono-Regular', ui-monospace,
-    Menlo, Monaco, Consolas, monospace;
+  --color-cobalt-hover: #3b82f6;
+  --color-cobalt-soft: #60a5fa;
+
+  --text-micro: 11px;
+  --text-micro--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 22px;
+  --text-title: 22px;
+  --text-title--line-height: 28px;
+  --text-title--letter-spacing: -0.02em;
+
+  --shadow-specular: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.4);
+
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: ease-out;
+
+  --font-sans: 'Inter Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', ui-monospace, Consolas, monospace;
 }
 
 @layer base {
@@ -27,158 +53,243 @@
   }
 
   body {
-    @apply bg-chassis font-sans text-slate-100 antialiased;
-    overflow-x: hidden;
+    @apply overflow-hidden bg-shell font-sans text-sm text-ink tabular-nums antialiased;
   }
 
-  /* Consistent keyboard focus ring across all interactive elements. */
-  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--color-electric);
-    outline-offset: -2px;
+  /* Code reads as typed: three equals signs stay three characters. */
+  .font-mono {
+    font-variant-ligatures: none;
+  }
+
+  button:not(:disabled),
+  summary,
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* Cobalt is reserved, so keyboard focus is white. Only the command dock focuses in cobalt. */
+  :focus-visible {
+    outline: 2px solid rgb(255 255 255 / 0.6);
+    outline-offset: 1px;
   }
 
   dialog::backdrop {
-    background: rgb(5 8 15 / 0.78);
+    background: rgb(0 0 0 / 0.6);
   }
 }
 
-/* Electron title bar drag regions. */
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-card;
+  }
+
+  /* A row in the navigation rail. */
+  .row {
+    @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-dim transition-colors;
+  }
+
+  .row:where(button):hover {
+    @apply bg-hover text-ink;
+  }
+
+  .row[aria-current] {
+    @apply text-ink;
+  }
+
+  /* The dark, sunken capsule behind the lifecycle, the telemetry, and metadata. */
+  .pill {
+    @apply inline-flex items-center rounded-full border border-line bg-well text-xs text-dim;
+  }
+
+  .pill:where(button) {
+    @apply transition-colors hover:border-line-strong hover:text-ink;
+  }
+
+  .btn {
+    @apply inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-card px-3 font-medium whitespace-nowrap text-ink;
+    transition-property: background-color, border-color, transform;
+    transition-duration: var(--default-transition-duration);
+    transition-timing-function: var(--default-transition-timing-function);
+  }
+
+  .btn:hover:not(:disabled) {
+    @apply border-line-strong;
+    background-color: color-mix(in srgb, var(--color-card), white 3%);
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+  }
+
+  .btn-primary {
+    @apply border-transparent bg-cobalt text-white;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    @apply border-transparent bg-cobalt-hover;
+  }
+
+  .icon-btn {
+    @apply inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-dim transition-colors;
+  }
+
+  .icon-btn:hover:not(:disabled) {
+    background-color: rgb(255 255 255 / 0.07);
+    color: var(--color-ink);
+  }
+
+  .icon-btn:active:not(:disabled) {
+    background-color: rgb(255 255 255 / 0.12);
+  }
+
+  .icon-btn:disabled {
+    opacity: 0.45;
+  }
+
+  .field {
+    @apply h-9 w-full rounded-lg border border-line bg-well px-3 text-sm text-ink transition-colors placeholder:text-mute hover:border-line-strong;
+  }
+
+  /* The dock shows the focus of the text box inside it. */
+  .dock {
+    @apply rounded-2xl border border-[rgb(255_255_255/0.08)] bg-card shadow-float transition-[border-color,outline-color] hover:border-line-strong;
+    outline: 1px solid transparent;
+  }
+
+  .dock:has(textarea:focus-visible) {
+    border-color: var(--color-cobalt);
+    outline-color: var(--color-cobalt);
+  }
+
+  .dock textarea {
+    outline: none;
+  }
+
+  /* A native select whose list follows the app's own surfaces. */
+  .select,
+  .select::picker(select) {
+    appearance: base-select;
+  }
+
+  .select {
+    align-items: center;
+  }
+
+  .select::picker-icon {
+    display: none;
+  }
+
+  .select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 12px;
+    background: var(--color-card);
+    color: var(--color-dim);
+    box-shadow: var(--shadow-float);
+    font: 400 13px/20px var(--font-sans);
+  }
+
+  .select option {
+    min-height: 32px;
+    padding: 6px 8px;
+    border-radius: 8px;
+  }
+
+  .select option:is(:hover, :focus-visible) {
+    outline: none;
+    background: rgb(255 255 255 / 0.07);
+    color: var(--color-ink);
+  }
+
+  /* Slides over the canvas, between its header and its bottom edge. */
+  .drawer {
+    inset: 65px 9px 9px auto;
+    width: 360px;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0 solid var(--color-line);
+    border-width: 1px 0 0 1px;
+    border-radius: 12px 0 15px;
+    background: var(--color-canvas);
+    color: inherit;
+    box-shadow: -16px 0 32px rgb(0 0 0 / 0.4);
+    opacity: 0;
+    transform: translateX(16px);
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: var(--default-transition-duration);
+    transition-timing-function: var(--default-transition-timing-function);
+    transition-behavior: allow-discrete;
+  }
+
+  .drawer:popover-open {
+    opacity: 1;
+    transform: none;
+  }
+
+  @starting-style {
+    .drawer:popover-open {
+      opacity: 0;
+      transform: translateX(16px);
+    }
+  }
+}
+
+/* The page's own title bar moves the window. */
 .app-drag-region {
   -webkit-app-region: drag;
 }
 
-.app-no-drag {
+.app-no-drag,
+.app-drag-region :is(button, select) {
   -webkit-app-region: no-drag;
 }
 
-/* Recessed input and readout well. */
-.well {
-  background-color: var(--color-chassis);
-  border: 1px solid var(--color-edge);
-}
-
-/* Neutral physical switch / button: step between surface and edge. */
-.control {
-  background-color: color-mix(in srgb, var(--color-surface) 60%, var(--color-edge) 40%);
-  border: 1px solid var(--color-edge);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    transform 80ms ease;
-}
-
-.control:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--color-surface) 35%, var(--color-edge) 65%);
-  border-color: color-mix(in srgb, var(--color-edge) 65%, var(--color-slate-400) 35%);
-}
-
-.control:active:not(:disabled) {
-  transform: translateY(1px);
-  background-color: var(--color-chassis);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.4);
-}
-
-/* Primary action button: cobalt fill, high-contrast slate-100 text. */
-.control-primary {
-  background-color: var(--color-cobalt);
-  border: 1px solid var(--color-cobalt);
-  color: var(--color-slate-100);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
-  transition:
-    background-color 120ms ease,
-    border-color 120ms ease,
-    transform 80ms ease;
-}
-
-.control-primary:hover:not(:disabled) {
-  border-color: var(--color-electric);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
-}
-
-.control-primary:active:not(:disabled) {
-  transform: translateY(1px);
-  background-color: color-mix(in srgb, var(--color-cobalt) 82%, black 18%);
-  border-color: color-mix(in srgb, var(--color-cobalt) 82%, black 18%);
-  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.35);
-}
-
-/* High-contrast focus ring inside cobalt fills (slate-100 on cobalt >= 4.6:1). */
-.control-primary:focus-visible,
-.switch-key-active:focus-visible {
-  outline: 2px solid var(--color-slate-100);
-  outline-offset: -3px;
-}
-
-.control:disabled,
-.control-primary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-/* Active position inside the joined lifecycle segmented switch. */
-.switch-key-active {
-  background-color: var(--color-cobalt);
-  color: var(--color-slate-100);
-  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.35);
-}
-
-/* Dialog inner top highlight only. */
-.dialog-surface {
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-edge);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
-}
-
-/* Quiet opacity breathing for an actively running agent LED only. */
-@keyframes led-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-
-.led-running {
-  animation: led-breathe 2.4s ease-in-out infinite;
-}
-
-/* Slim, dark Chromium scrollbars without native arrow buttons. */
+/* The gutter on both edges keeps scrolling content centered on the content around it. */
 .zone-scroll {
-  scrollbar-gutter: stable;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
 }
 
-.zone-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* Content fades under the canvas header and above the dock instead of being cut mid-line. */
+.edge-fade {
+  mask-image: linear-gradient(transparent, black 16px calc(100% - 16px), transparent);
 }
 
-.zone-scroll::-webkit-scrollbar-button {
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-button {
   display: none;
 }
 
-.zone-scroll::-webkit-scrollbar-track {
+::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.zone-scroll::-webkit-scrollbar-thumb {
-  background-color: var(--color-edge);
-  border-radius: 3px;
+::-webkit-scrollbar-thumb {
+  background-color: rgb(255 255 255 / 0.12);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 4px;
 }
 
-.zone-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: var(--color-slate-400);
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(255 255 255 / 0.24);
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }

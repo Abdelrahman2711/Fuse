@@ -11,6 +11,8 @@ import type {
 } from './mission.ts';
 import type { TelemetrySnapshot } from './telemetry.ts';
 
+export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
+
 /**
  * The only surface between the renderer and the main process, exposed as `window.fuse`.
  * Every promise rejects with a readable Error when the request is invalid or fails.
@@ -37,6 +39,9 @@ export interface FuseIpcApi {
 
   listAgents(): Promise<AgentNode[]>;
 
+  /** For the window buttons the page draws on Windows and Linux. macOS keeps its own. */
+  controlWindow(action: WindowAction): Promise<void>;
+
   /** Fires about every two seconds. Returns the unsubscribe function. */
   onTelemetry(listener: (snapshot: TelemetrySnapshot) => void): () => void;
 }
@@ -55,6 +60,7 @@ export const IPC_INVOKE_CHANNELS = {
   listMissionEvents: 'missions:listEvents',
   postMissionMessage: 'missions:postMessage',
   listAgents: 'agents:list',
+  controlWindow: 'window:control',
 } as const satisfies Record<keyof FuseInvokeApi, string>;
 
 export const IPC_TELEMETRY_CHANNEL = 'telemetry:snapshot';

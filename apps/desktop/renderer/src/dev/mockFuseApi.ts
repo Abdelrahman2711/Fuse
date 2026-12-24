@@ -116,8 +116,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
       runningModelId: null,
       recommendation: {
         runtime: 'magnitude',
-        reason:
-          'NVIDIA GeForce RTX 4070 reports Vulkan and shaderBufferInt64Atomics support. Magnitude CLI is selected for sparse-MoE streaming.',
+        reason: 'This GPU can run Magnitude',
         tier: 'large',
         modelId: 'magnitude-coder-moe-30b-q4',
         modelSizeBytes: Math.round(17.5 * GiB),
@@ -137,8 +136,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
       runningModelId: null,
       recommendation: {
         runtime: 'ollama',
-        reason:
-          'No Vulkan GPU detected and free RAM is below threshold. No local model fits safely.',
+        reason: 'Not enough free RAM for a local model. Close some apps, then rescan',
         tier: null,
         modelId: null,
         modelSizeBytes: null,
@@ -168,8 +166,7 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
     runningModelId: 'qwen2.5-coder:7b',
     recommendation: {
       runtime: 'ollama',
-      reason:
-        'Intel Iris Xe lacks shaderBufferInt64Atomics. Routed to Ollama (llama.cpp) with a safe context cap.',
+      reason: 'No int64 atomics, so Ollama runs on the CPU',
       tier: 'small',
       modelId: 'qwen2.5-coder:7b',
       modelSizeBytes: Math.round(4.7 * GiB),
@@ -181,8 +178,8 @@ function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
 export function createMockFuseApi(): FuseIpcApi {
   const now = Date.now();
   let workspaces: Workspace[] = [
-    { path: 'C:/dev/fuse', name: 'fuse' },
-    { path: 'C:/dev/orbital-cli', name: 'orbital-cli' },
+    { path: 'C:/dev/fuse', name: 'fuse', branch: 'feat/local-scanner' },
+    { path: 'C:/dev/orbital-cli', name: 'orbital-cli', branch: 'main' },
   ];
 
   let nextEventId = 6;
@@ -237,7 +234,7 @@ export function createMockFuseApi(): FuseIpcApi {
           id: 3,
           missionId: 'm-1',
           kind: 'message',
-          text: 'Lock Cobalt / Electric Blue tokens and keep all 3 panes independently scrollable from 1180x720 to 2560x1440.',
+          text: 'Keep the scan under one second on battery.',
           createdAt: now - 1000 * 60 * 40,
         },
         {
@@ -252,7 +249,7 @@ export function createMockFuseApi(): FuseIpcApi {
           id: 5,
           missionId: 'm-1',
           kind: 'message',
-          text: 'Check Intel Iris Xe (Ollama) and NVIDIA RTX (Magnitude) states with mock presets.',
+          text: 'Share one scan between callers:\n\n```ts packages/agent-core/src/scan.ts\n// Requests that arrive during a scan share it.\nlet scan: Promise<HardwareProfile> | null = null;\n\nexport function rescan(timeoutMs = 5000) {\n  scan ??= scanHardware({ timeoutMs, probe: "vulkaninfo" });\n  return scan;\n}\n```',
           createdAt: now - 1000 * 60 * 4,
         },
       ],
@@ -325,7 +322,7 @@ export function createMockFuseApi(): FuseIpcApi {
       await delay(180);
       const name = `sandbox-repo-${nextWorkspaceNum}`;
       nextWorkspaceNum += 1;
-      const ws: Workspace = { path: `C:/dev/${name}`, name };
+      const ws: Workspace = { path: `C:/dev/${name}`, name, branch: null };
       workspaces = [ws, ...workspaces];
       return ws;
     },
@@ -442,8 +439,8 @@ export function createMockFuseApi(): FuseIpcApi {
           name: 'Claude',
           provider: 'claude',
           model: 'Opus 5.6',
-          status: 'idle',
-          missionId: null,
+          status: 'running',
+          missionId: 'm-1',
           parentId: null,
         },
         {
@@ -465,6 +462,10 @@ export function createMockFuseApi(): FuseIpcApi {
           parentId: null,
         },
       ];
+    },
+
+    async controlWindow() {
+      // A browser tab has no window buttons to forward to.
     },
 
     onTelemetry(listener) {

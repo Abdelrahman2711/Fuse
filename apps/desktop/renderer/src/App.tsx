@@ -8,14 +8,16 @@ import type {
   TelemetrySnapshot,
   Workspace,
 } from '@fuse/shared';
+import { LucideProvider } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CanvasHeader } from './components/CanvasHeader.tsx';
 import { CenterCanvas } from './components/CenterCanvas.tsx';
-import { AlertIcon } from './components/Icons.tsx';
-import { LeftRail } from './components/LeftRail.tsx';
+import { CommandDock } from './components/CommandDock.tsx';
+import { ErrorNote } from './components/ErrorNote.tsx';
+import { HardwareDrawer } from './components/HardwareDrawer.tsx';
+import { LeftRail, type SystemStatus } from './components/LeftRail.tsx';
 import { NewMissionDialog } from './components/NewMissionDialog.tsx';
-import { RightInspector } from './components/RightInspector.tsx';
-import { type SystemStatus, TopMissionBar } from './components/TopMissionBar.tsx';
-import { formatIpcError } from './lib/format.ts';
+import { formatIpcError, missionLabel } from './lib/format.ts';
 import {
   type FuseClient,
   type MockHardwarePreset,
@@ -54,7 +56,6 @@ export function App() {
   const [agentsError, setAgentsError] = useState<string | null>(null);
 
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
-  const [hardwareLoading, setHardwareLoading] = useState(true);
   const [hardwareScanning, setHardwareScanning] = useState(false);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
 
@@ -67,6 +68,9 @@ export function App() {
   // New Mission dialog state.
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogInitialTitle, setDialogInitialTitle] = useState('');
+  const [startDraft, setStartDraft] = useState('');
+
+  const drawerRef = useRef<HTMLElement | null>(null);
   const engineSectionRef = useRef<HTMLElement | null>(null);
 
   // Load real window.fuse or DEV-only dynamic mock.
@@ -154,7 +158,6 @@ export function App() {
       } catch (reason: unknown) {
         setHardwareError(formatIpcError(reason));
       } finally {
-        setHardwareLoading(false);
         setHardwareScanning(false);
       }
     },
@@ -216,6 +219,27 @@ export function App() {
     };
   }, [client, loadAgents, loadEngineStatus, loadMissions, loadWorkspaces, runHardwareScan]);
 
+  // The branch changes in a terminal or an editor, so read it again when the user comes back.
+  useEffect(() => {
+    if (!client) return;
+    const refreshBranches = () => {
+      client.api.listWorkspaces().then(
+        (list) =>
+          setWorkspaces((prev) =>
+            prev.map((known) => ({
+              ...known,
+              branch: list.find(({ path }) => path === known.path)?.branch ?? null,
+            })),
+          ),
+        () => {
+          // The last known branch stays. The next focus tries again.
+        },
+      );
+    };
+    window.addEventListener('focus', refreshBranches);
+    return () => window.removeEventListener('focus', refreshBranches);
+  }, [client]);
+
   // Load events whenever the selected mission changes.
   useEffect(() => {
     if (!client) return;
@@ -249,11 +273,22 @@ export function App() {
     }
   }, [client]);
 
+  /** Shows the workspace's start screen. */
+  const handleOpenWorkspace = useCallback((path: string) => {
+    setSelectedWorkspacePath(path);
+    setSelectedMissionId(null);
+  }, []);
+
   const handleAddWorkspaceQuiet = useCallback(() => {
-    void handleAddWorkspace().catch(() => {
-      // Error is already stored in workspacesError for inline display.
-    });
-  }, [handleAddWorkspace]);
+    handleAddWorkspace().then(
+      (added) => {
+        if (added) handleOpenWorkspace(added.path);
+      },
+      () => {
+        // Error is already stored in workspacesError for inline display.
+      },
+    );
+  }, [handleAddWorkspace, handleOpenWorkspace]);
 
   const handleCreateMission = useCallback(
     async (input: { title: string; workspacePath: string }) => {
@@ -261,8 +296,10 @@ export function App() {
       const created = await client.api.createMission(input);
       setMissions((prev) => [created, ...prev]);
       setSelectedMissionId(created.id);
+      // The text from the start screen is now this mission. Keep it if another action opened the dialog.
+      setStartDraft((draft) => (draft.trim() === dialogInitialTitle ? '' : draft));
     },
-    [client],
+    [client, dialogInitialTitle],
   );
 
   const handleChangeStage = useCallback(
@@ -333,11 +370,18 @@ export function App() {
     [client, runHardwareScan],
   );
 
-  const handleInspectEngine = useCallback(() => {
-    const el = engineSectionRef.current;
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'auto', block: 'start' });
-    el.focus({ preventScroll: true });
+  const handleRefreshEngine = useCallback(() => {
+    if (!client) return;
+    void loadEngineStatus(client);
+    void loadAgents(client);
+  }, [client, loadAgents, loadEngineStatus]);
+
+  const handleShowEngine = useCallback(() => {
+    const drawer = drawerRef.current;
+    if (!drawer) return;
+    if (!drawer.matches(':popover-open')) drawer.showPopover();
+    engineSectionRef.current?.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+    engineSectionRef.current?.focus({ preventScroll: true });
   }, []);
 
   const handleOpenNewMission = useCallback((prefillTitle = '') => {
@@ -347,46 +391,35 @@ export function App() {
 
   if (bootError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-chassis p-4">
-        <div
-          role="alert"
-          className="w-full max-w-md space-y-2 rounded border border-edge bg-surface p-4"
-        >
-          <div className="flex items-center gap-2 text-slate-100">
-            <AlertIcon width={14} height={14} className="shrink-0" />
-            <h1 className="text-sm font-semibold">Fuse could not start</h1>
+      <LucideProvider size={16} strokeWidth={1.5} className="shrink-0">
+        <div className="flex h-full items-center justify-center p-6">
+          <div className="card w-full max-w-md p-4">
+            <ErrorNote message={`Fuse could not start: ${bootError}`} />
           </div>
-          <p className="text-xs leading-relaxed text-slate-300">{bootError}</p>
         </div>
-      </div>
+      </LucideProvider>
     );
   }
 
   if (!client) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-chassis p-4">
-        <span
-          role="status"
-          aria-live="polite"
-          className="font-mono text-[11px] tracking-[0.08em] text-slate-400 uppercase"
-        >
-          Loading
-        </span>
-      </div>
+      <p role="status" className="flex h-full items-center justify-center text-dim">
+        Loading
+      </p>
     );
   }
 
-  const selectedMission =
-    selectedMissionId !== null
-      ? (missions.find((m) => m.id === selectedMissionId) ?? null)
-      : null;
-  const recentMission = missions[0] ?? null;
-
+  const selectedMission = missions.find((m) => m.id === selectedMissionId) ?? null;
+  // An open mission decides the workspace. Otherwise it is the one picked, or the last one used.
+  const activeWorkspacePath = selectedMission?.workspacePath ?? selectedWorkspacePath;
+  const activeWorkspace =
+    workspaces.find((w) => w.path === activeWorkspacePath) ?? workspaces[0] ?? null;
+  const visibleMissions = activeWorkspace
+    ? missions.filter((m) => m.workspacePath === activeWorkspace.path)
+    : missions;
   const hasPanelError = Boolean(
     workspacesError || missionsError || agentsError || hardwareError || engineError,
   );
-  const needsFirstWorkspace =
-    !workspacesLoading && !workspacesError && workspaces.length === 0;
   const systemStatus: SystemStatus = hasPanelError
     ? 'degraded'
     : hardwareScanning
@@ -394,29 +427,19 @@ export function App() {
       : 'ready';
 
   return (
-    <div className="flex min-h-screen flex-col bg-chassis text-slate-100 min-[960px]:h-screen min-[960px]:overflow-hidden">
-      <TopMissionBar
-        systemStatus={systemStatus}
-        selectedMission={selectedMission}
-        updatingStage={updatingStage}
-        stageError={stageError}
-        onChangeStage={handleChangeStage}
-        isMock={client.isMock}
-        mockPreset={mockPreset}
-        onChangeMockPreset={client.isMock ? handleChangeMockPreset : undefined}
-      />
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 min-[960px]:grid-cols-[17rem_minmax(0,1fr)_20rem] min-[1500px]:grid-cols-[17.5rem_minmax(0,1fr)_21rem]">
+    <LucideProvider size={16} strokeWidth={1.5} className="shrink-0">
+      <div className="grid h-full grid-cols-[248px_minmax(0,1fr)]">
         <LeftRail
+          systemStatus={systemStatus}
           workspaces={workspaces}
           workspacesLoading={workspacesLoading}
           workspacesError={workspacesError}
-          selectedWorkspacePath={selectedWorkspacePath}
+          activeWorkspacePath={activeWorkspace?.path ?? null}
           addingWorkspace={addingWorkspace}
-          onSelectWorkspace={setSelectedWorkspacePath}
+          onOpenWorkspace={handleOpenWorkspace}
           onAddWorkspace={handleAddWorkspaceQuiet}
           onRetryWorkspaces={() => void loadWorkspaces(client)}
-          missions={missions}
+          missions={visibleMissions}
           missionsLoading={missionsLoading}
           missionsError={missionsError}
           selectedMissionId={selectedMissionId}
@@ -428,53 +451,93 @@ export function App() {
           agentsError={agentsError}
           onRetryAgents={() => void loadAgents(client)}
           engine={engine}
-          engineLoading={engineLoading}
           engineError={engineError}
-          onInspectEngine={handleInspectEngine}
+          onShowEngine={handleShowEngine}
         />
 
-        <CenterCanvas
-          mission={selectedMission}
-          recentMission={recentMission}
-          prioritizeAddWorkspace={needsFirstWorkspace}
-          events={events}
-          eventsLoading={eventsLoading}
-          eventsError={eventsError}
-          addingWorkspace={addingWorkspace}
-          onRetryEvents={() => {
-            if (selectedMissionId) void loadMissionEvents(client, selectedMissionId);
-          }}
-          onSendMessage={handleSendMessage}
-          onAddWorkspace={handleAddWorkspaceQuiet}
-          onQuickLaunchMission={(prefill) => handleOpenNewMission(prefill)}
-          onSelectMission={setSelectedMissionId}
-        />
+        <div className="my-2 mr-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-specular">
+          <CanvasHeader
+            workspace={activeWorkspace}
+            mission={selectedMission}
+            missionLabel={selectedMission && missionLabel(selectedMission, missions)}
+            onOpenWorkspace={() => {
+              if (activeWorkspace) handleOpenWorkspace(activeWorkspace.path);
+            }}
+            updatingStage={updatingStage}
+            onChangeStage={handleChangeStage}
+            telemetry={telemetry}
+            hardware={hardware}
+            engine={engine}
+            hardwareFailed={Boolean(hardwareError || engineError)}
+            onControlWindow={(action) => void client.api.controlWindow(action)}
+          />
 
-        <RightInspector
+          <CenterCanvas
+            mission={selectedMission}
+            branch={activeWorkspace?.branch ?? null}
+            agents={agents}
+            events={events}
+            eventsLoading={eventsLoading}
+            eventsError={eventsError}
+            stageError={stageError}
+            addingWorkspace={addingWorkspace}
+            onRetryEvents={() => {
+              if (selectedMissionId) void loadMissionEvents(client, selectedMissionId);
+            }}
+            onAddWorkspace={handleAddWorkspaceQuiet}
+            onStartMission={handleOpenNewMission}
+          />
+
+          <CommandDock
+            mission={selectedMission}
+            agents={agents}
+            branch={activeWorkspace?.branch ?? null}
+            startDraft={startDraft}
+            onChangeStartDraft={setStartDraft}
+            onStartMission={handleOpenNewMission}
+            onSendMessage={handleSendMessage}
+          />
+        </div>
+
+        <HardwareDrawer
+          drawerRef={drawerRef}
           hardware={hardware}
-          hardwareLoading={hardwareLoading}
           hardwareScanning={hardwareScanning}
           hardwareError={hardwareError}
           onRescanHardware={handleRescanHardware}
           engine={engine}
           engineLoading={engineLoading}
           engineError={engineError}
-          onRetryEngine={() => void loadEngineStatus(client)}
+          onRefreshEngine={handleRefreshEngine}
           engineSectionRef={engineSectionRef}
           telemetry={telemetry}
+          mockControls={
+            import.meta.env.DEV && client.isMock ? (
+              <select
+                aria-label="Mock hardware"
+                value={mockPreset}
+                onChange={(event) => handleChangeMockPreset(event.target.value as MockHardwarePreset)}
+                className="field"
+              >
+                <option value="intel-iris-xe">Mock: Iris Xe</option>
+                <option value="nvidia-rtx">Mock: RTX 4070</option>
+                <option value="cpu-only">Mock: CPU only</option>
+              </select>
+            ) : null
+          }
+        />
+
+        <NewMissionDialog
+          open={dialogOpen}
+          initialTitle={dialogInitialTitle}
+          initialWorkspacePath={activeWorkspace?.path ?? ''}
+          workspaces={workspaces}
+          addingWorkspace={addingWorkspace}
+          onClose={() => setDialogOpen(false)}
+          onAddWorkspace={handleAddWorkspace}
+          onCreate={handleCreateMission}
         />
       </div>
-
-      <NewMissionDialog
-        open={dialogOpen}
-        initialTitle={dialogInitialTitle}
-        initialWorkspacePath={selectedWorkspacePath}
-        workspaces={workspaces}
-        addingWorkspace={addingWorkspace}
-        onClose={() => setDialogOpen(false)}
-        onAddWorkspace={handleAddWorkspace}
-        onCreate={handleCreateMission}
-      />
-    </div>
+    </LucideProvider>
   );
 }

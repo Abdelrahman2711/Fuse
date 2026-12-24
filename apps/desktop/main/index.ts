@@ -4,6 +4,8 @@ import { IPC_TELEMETRY_CHANNEL } from '@fuse/shared';
 import { app, BrowserWindow, dialog } from 'electron';
 import { openStore } from './db/index.ts';
 import { registerIpcHandlers } from './ipc.ts';
+import iconIco from '../resources/icon.ico?asset';
+import iconPng from '../resources/icon.png?asset';
 
 const TELEMETRY_INTERVAL_MS = 2000;
 
@@ -14,11 +16,13 @@ function createWindow(): void {
     minWidth: 1180,
     minHeight: 720,
     title: 'Fuse',
+    icon: process.platform === 'win32' ? iconIco : iconPng,
     show: false,
-    backgroundColor: '#0B0F17',
-    // The OS draws the window buttons over the page's own title bar, which keeps Windows snap layouts.
+    // The `shell` token from the renderer's index.css.
+    backgroundColor: '#050507',
+    // The page draws the title bar and its buttons. macOS keeps its own, centered on the page's brand row.
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0B0F17', symbolColor: '#CBD5E1', height: 48 },
+    trafficLightPosition: { x: 20, y: 30 },
     autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, '../preload/index.js') },
   });

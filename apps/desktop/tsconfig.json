@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"] },
-  "include": ["electron.vite.config.ts", "main", "preload"]
+  "compilerOptions": { "types": ["node", "electron-vite/node"] },
+  "include": ["electron.vite.config.ts", "main", "preload", "renderer/src/**/*.test.ts"]
 }

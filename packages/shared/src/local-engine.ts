@@ -22,7 +22,7 @@ export interface LocalRuntime {
 /** What suits this machine, whether or not it is installed yet. */
 export interface LocalEngineRecommendation {
   runtime: LocalRuntimeId;
-  /** One plain sentence for the user that says why. */
+  /** A short note for the user that says why. Aim for one line in the inspector, about 45 characters. */
   reason: string;
   /** Null when no local model fits safely in memory. The three fields below are then null too. */
   tier: ModelTier | null;

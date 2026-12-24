@@ -1,4 +1,4 @@
-import { getLocalEngineStatus, listAgents, scanHardware } from '@fuse/agent-core';
+import { getLocalEngineStatus, listAgents, readGitBranch, scanHardware } from '@fuse/agent-core';
 import {
   type FuseInvokeApi,
   type HardwareProfile,
@@ -8,13 +8,17 @@ import {
   MISSION_TITLE_MAX_LENGTH,
 } from '@fuse/shared';
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
-import type { Store } from './db/index.ts';
+import type { Store, StoredWorkspace } from './db/index.ts';
 
 function requireText(value: unknown, label: string, maxLength: number): string {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) throw new Error(`${label} cannot be empty.`);
   if (text.length > maxLength) throw new Error(`${label} cannot be longer than ${maxLength} characters.`);
   return text;
+}
+
+async function withBranch(workspace: StoredWorkspace) {
+  return { ...workspace, branch: await readGitBranch(workspace.path) };
 }
 
 export function registerIpcHandlers(store: Store): void {
@@ -45,14 +49,14 @@ export function registerIpcHandlers(store: Store): void {
   const handlers: FuseInvokeApi = {
     scanHardware: rescan,
     getLocalEngineStatus: engineStatus,
-    listWorkspaces: async () => store.listWorkspaces(),
+    listWorkspaces: () => Promise.all(store.listWorkspaces().map(withBranch)),
     addWorkspace: async () => {
       const options: OpenDialogOptions = { title: 'Add workspace', properties: ['openDirectory'] };
       const window = BrowserWindow.getAllWindows()[0];
       const { filePaths } = await (window
         ? dialog.showOpenDialog(window, options)
         : dialog.showOpenDialog(options));
-      return filePaths[0] ? store.addWorkspace(filePaths[0]) : null;
+      return filePaths[0] ? withBranch(store.addWorkspace(filePaths[0])) : null;
     },
     listMissions: async () => store.listMissions(),
     createMission: async ({ title, workspacePath }) =>
@@ -71,6 +75,14 @@ export function registerIpcHandlers(store: Store): void {
         text: requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH),
       }),
     listAgents: async () => listAgents(await engineStatus()),
+    controlWindow: async (action) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      if (action === 'minimize') window?.minimize();
+      else if (action === 'close') window?.close();
+      else if (action !== 'toggle-maximize') throw new Error('That window action does not exist.');
+      else if (window?.isMaximized()) window.unmaximize();
+      else window?.maximize();
+    },
   };
 
   for (const method of Object.keys(IPC_INVOKE_CHANNELS) as (keyof FuseInvokeApi)[]) {

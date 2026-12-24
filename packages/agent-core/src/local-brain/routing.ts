@@ -86,14 +86,12 @@ function pickModel({ models, contexts }: RuntimePlan, ramBytes: number, vramByte
 
 function explainOllama(gpus: GpuProfile[]): string {
   const gpu = gpus.find(runsMagnitude) ?? gpus[0];
-  if (!gpu) return 'No supported GPU was found, so Ollama runs models on the CPU.';
-  if (runsMagnitude(gpu)) {
-    return `${gpu.name} does not have enough free memory for Magnitude, so Ollama is the safer choice.`;
-  }
-  const lacks = gpu.shaderBufferInt64Atomics === null ? 'may lack' : 'lacks';
+  if (!gpu) return 'No supported GPU, so Ollama runs on the CPU';
+  if (runsMagnitude(gpu)) return 'Too little free GPU memory for Magnitude';
+  const atomics = gpu.shaderBufferInt64Atomics === null ? 'Unconfirmed' : 'No';
   // Ollama ignores integrated GPUs unless OLLAMA_IGPU_ENABLE=1 is set.
-  const processor = gpu.sharedMemoryBytes === null ? 'with Vulkan or on the CPU' : 'on the CPU';
-  return `${gpu.name} ${lacks} a GPU feature Magnitude needs, so Ollama runs models ${processor}.`;
+  const result = gpu.sharedMemoryBytes === null ? 'Fuse uses Ollama' : 'Ollama runs on the CPU';
+  return `${atomics} int64 atomics, so ${result}`;
 }
 
 /** The locked two-engine rule: Magnitude when a GPU can run it, Ollama for everything else. */
@@ -107,16 +105,15 @@ export function recommendEngine({ ram, gpus }: HardwareProfile): LocalEngineReco
       ? pickModel(PLANS.magnitude, 0, ramBytes)
       : pickModel(PLANS.magnitude, ramBytes, gpu.vramBytes ?? 0);
     if (pick) {
-      return { runtime: 'magnitude', reason: `${gpu.name} can run Magnitude with GPU acceleration.`, ...pick };
+      return { runtime: 'magnitude', reason: 'This GPU can run Magnitude', ...pick };
     }
   }
 
-  const why = explainOllama(gpus);
   const pick = pickModel(PLANS.ollama, ramBytes, 0);
-  if (pick) return { runtime: 'ollama', reason: why, ...pick };
+  if (pick) return { runtime: 'ollama', reason: explainOllama(gpus), ...pick };
   return {
     runtime: 'ollama',
-    reason: `${why} There is not enough free RAM for a local model right now. Close some apps and rescan.`,
+    reason: 'Not enough free RAM for a local model. Close some apps, then rescan',
     tier: null,
     modelId: null,
     modelSizeBytes: null,

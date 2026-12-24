@@ -14,6 +14,8 @@ export default defineConfig({
     root: 'renderer',
     build: {
       outDir: 'out/renderer',
+      // The page's content security policy blocks fonts inlined as data URLs.
+      assetsInlineLimit: 0,
       rolldownOptions: { input: join(import.meta.dirname, 'renderer/index.html') },
     },
     plugins: [react(), tailwindcss()],

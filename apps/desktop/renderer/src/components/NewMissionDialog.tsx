@@ -1,7 +1,9 @@
 import { MISSION_TITLE_MAX_LENGTH, type Workspace } from '@fuse/shared';
+import { ChevronDown, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { formatIpcError } from '../lib/format.ts';
-import { AlertIcon, XIcon } from './Icons.tsx';
+import { ErrorNote } from './ErrorNote.tsx';
+import { PathText } from './PathText.tsx';
 
 interface NewMissionDialogProps {
   open: boolean;
@@ -113,122 +115,97 @@ export function NewMissionDialog({
       onClick={(event) => {
         if (event.target === dialogRef.current && !submitting) onClose();
       }}
-      className="dialog-surface m-auto w-full max-w-md rounded-lg p-0 text-slate-100"
+      className="m-auto w-full max-w-md rounded-2xl border border-line bg-card p-0 text-ink shadow-float"
     >
-      <form onSubmit={handleSubmit} className="flex flex-col">
-        <div className="flex h-10 items-center justify-between border-b border-edge px-4">
-          <h2 id="new-mission-title" className="text-sm font-semibold text-slate-100">
+      <form onSubmit={handleSubmit} className="space-y-5 p-5">
+        <div className="flex items-center justify-between">
+          <h2 id="new-mission-title" className="text-base font-medium">
             New mission
           </h2>
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            aria-label="Close dialog"
-            className="control flex h-6 w-6 cursor-pointer items-center justify-center rounded text-slate-300 hover:text-slate-100"
+            aria-label="Close"
+            title="Close"
+            className="icon-btn -mr-1.5"
           >
-            <XIcon width={12} height={12} />
+            <X />
           </button>
         </div>
 
-        <div className="space-y-3 p-4">
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label htmlFor="mission-title-input" className="text-xs font-medium text-slate-300">
-                Title
-              </label>
-              <span
-                className={`font-mono text-[11px] tabular-nums ${
-                  trimmedLength > MISSION_TITLE_MAX_LENGTH ? 'text-slate-100' : 'text-slate-400'
-                }`}
-              >
-                {title.length}/{MISSION_TITLE_MAX_LENGTH}
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between">
+            <label htmlFor="mission-title-input" className="text-dim">
+              Title
+            </label>
+            {title.length > MISSION_TITLE_MAX_LENGTH * 0.8 && (
+              <span className="font-mono text-xs text-dim">
+                {title.length} / {MISSION_TITLE_MAX_LENGTH}
               </span>
-            </div>
-            <input
-              ref={titleInputRef}
-              id="mission-title-input"
-              type="text"
-              value={title}
-              maxLength={MISSION_TITLE_MAX_LENGTH + 10}
-              placeholder="Add local model retry backoff"
-              onChange={(event) => {
-                setTitle(event.target.value);
-                if (error) setError(null);
-              }}
-              className="well h-8 w-full rounded px-2.5 text-sm text-slate-100 placeholder:text-slate-400"
-            />
+            )}
           </div>
+          <input
+            ref={titleInputRef}
+            id="mission-title-input"
+            type="text"
+            value={title}
+            maxLength={MISSION_TITLE_MAX_LENGTH + 10}
+            placeholder="Add retry backoff to the local model client"
+            onChange={(event) => {
+              setTitle(event.target.value);
+              if (error) setError(null);
+            }}
+            className="field"
+          />
+        </div>
 
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label htmlFor="mission-workspace-select" className="text-xs font-medium text-slate-300">
-                Workspace
-              </label>
-              {workspaces.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleAddWorkspace}
-                  disabled={addingWorkspace || submitting}
-                  className="cursor-pointer rounded text-[11px] font-medium text-slate-300 hover:text-slate-100 hover:underline disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {addingWorkspace ? 'Opening picker' : 'Add workspace'}
-                </button>
-              )}
-            </div>
-
-            {workspaces.length === 0 ? (
-              <div className="well flex items-center justify-between gap-3 rounded px-2.5 py-2">
-                <span className="text-xs text-slate-400">No workspaces registered.</span>
-                <button
-                  type="button"
-                  onClick={handleAddWorkspace}
-                  disabled={addingWorkspace || submitting}
-                  className="control inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium text-slate-100"
-                >
-                  {addingWorkspace ? 'Opening' : 'Add workspace'}
-                </button>
-              </div>
-            ) : (
+        <div className="space-y-1.5">
+          <label htmlFor="mission-workspace-select" className="block text-dim">
+            Workspace
+          </label>
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
               <select
                 id="mission-workspace-select"
                 value={workspacePath}
+                disabled={workspaces.length === 0}
                 onChange={(event) => setWorkspacePath(event.target.value)}
-                className="well h-8 w-full cursor-pointer rounded px-2 text-xs text-slate-100"
+                className="select field truncate pr-8 disabled:text-mute"
               >
-                {workspaces.map((ws) => (
-                  <option key={ws.path} value={ws.path}>
-                    {ws.name} — {ws.path}
+                {workspaces.length === 0 && <option value="">No workspaces yet</option>}
+                {workspaces.map((workspace) => (
+                  <option key={workspace.path} value={workspace.path}>
+                    {workspace.name}
                   </option>
                 ))}
               </select>
-            )}
-          </div>
-
-          <p className="font-mono text-[11px] text-slate-400">Initial stage: Plan</p>
-
-          {error && (
-            <div role="alert" className="flex items-start gap-1.5 text-xs text-slate-100">
-              <AlertIcon width={13} height={13} className="mt-0.5 shrink-0" />
-              <span>{error}</span>
+              <ChevronDown className="pointer-events-none absolute top-2.5 right-2.5 text-dim" />
             </div>
+            <button
+              type="button"
+              onClick={handleAddWorkspace}
+              disabled={addingWorkspace || submitting}
+              className="btn h-9"
+            >
+              Add workspace
+            </button>
+          </div>
+          {/* Two workspaces can share a folder name. */}
+          {workspacePath && (
+            <p className="font-mono text-xs text-dim">
+              <PathText path={workspacePath} />
+            </p>
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-edge bg-chassis px-4 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="control inline-flex h-7 cursor-pointer items-center rounded px-3 text-xs font-medium text-slate-100"
-          >
+        {error && <ErrorNote message={error} />}
+
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={submitting} className="btn">
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            className="control-primary inline-flex h-7 cursor-pointer items-center rounded px-3 text-xs font-medium"
-          >
+          <button type="submit" disabled={!canSubmit} className="btn btn-primary">
             {submitting ? 'Creating' : 'Create mission'}
           </button>
         </div>

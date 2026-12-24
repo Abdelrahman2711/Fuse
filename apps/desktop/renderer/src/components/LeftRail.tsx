@@ -2,79 +2,146 @@ import type {
   AgentNode,
   LocalEngineStatus,
   MissionSession,
+  MissionStatus,
   Workspace,
 } from '@fuse/shared';
 import {
+  CircleCheck,
+  CirclePause,
+  Folder,
+  type LucideIcon,
+  Plus,
+  RefreshCw,
+  TriangleAlert,
+} from 'lucide-react';
+import type { ReactNode } from 'react';
+import {
   AGENT_STATUS_LABELS,
   MISSION_STATUS_LABELS,
-  RUNTIME_LABELS,
   STAGE_LABELS,
+  describeEngine,
   formatRelativeTime,
-  workspaceNameFromPath,
 } from '../lib/format.ts';
-import { AlertIcon, RefreshIcon } from './Icons.tsx';
-import { type LedState, StatusLed } from './StatusLed.tsx';
+import { IS_MAC } from '../lib/platform.ts';
+import { ErrorNote } from './ErrorNote.tsx';
+import { FuseLogo } from './FuseLogo.tsx';
+import { type DotState, StatusDot } from './StatusDot.tsx';
 
-function agentLedState(status: AgentNode['status']): LedState {
-  if (status === 'running') return 'running';
-  if (status === 'idle') return 'on';
-  return 'off';
-}
+export type SystemStatus = 'ready' | 'scanning' | 'degraded';
 
-function SectionHeader({
+const SYSTEM_STATUS_LABELS: Record<SystemStatus, string> = {
+  ready: 'Ready',
+  scanning: 'Scanning',
+  degraded: 'Degraded',
+};
+
+/** An active mission has a dot instead. */
+const MISSION_ICONS: Record<Exclude<MissionStatus, 'active'>, LucideIcon> = {
+  paused: CirclePause,
+  completed: CircleCheck,
+  failed: TriangleAlert,
+};
+
+const AGENT_DOTS: Partial<Record<AgentNode['status'], DotState>> = { running: 'active', idle: 'on' };
+
+function Section({
   title,
-  count,
   action,
+  children,
 }: {
   title: string;
-  count?: number;
-  action?: React.ReactNode;
+  action: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-edge px-3">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
-          {title}
-        </h2>
-        {count !== undefined && (
-          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-            {count}
-          </span>
-        )}
+    <section aria-label={title}>
+      <div className="mb-1 flex h-7 items-center justify-between pl-2">
+        <h2 className="text-micro font-medium tracking-wider text-mute uppercase">{title}</h2>
+        {action}
       </div>
-      {action}
-    </div>
+      {children}
+    </section>
   );
 }
 
-function PaneError({ message, onRetry }: { message: string; onRetry: () => void }) {
+function Hint({ children }: { children: ReactNode }) {
+  return <p className="px-2 py-1.5 text-dim">{children}</p>;
+}
+
+function MissionRow({
+  mission,
+  current,
+  onSelect,
+}: {
+  mission: MissionSession;
+  current: boolean;
+  onSelect: () => void;
+}) {
+  const Icon = mission.status === 'active' ? null : MISSION_ICONS[mission.status];
   return (
-    <div role="alert" className="space-y-2 border-b border-edge px-3 py-2.5 text-xs text-slate-100">
-      <p className="flex items-start gap-1.5 leading-snug">
-        <AlertIcon width={13} height={13} className="mt-0.5 shrink-0" />
-        <span className="break-words">{message}</span>
-      </p>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="control inline-flex h-6 cursor-pointer items-center rounded px-2 text-[11px] font-medium text-slate-100"
-      >
-        Retry
-      </button>
-    </div>
+    <button
+      type="button"
+      aria-current={current ? 'page' : undefined}
+      title={`${mission.title}\n${MISSION_STATUS_LABELS[mission.status]}, ${STAGE_LABELS[mission.stage]} stage`}
+      onClick={onSelect}
+      className="row"
+    >
+      {Icon ? (
+        <Icon size={14} className="mx-px" />
+      ) : (
+        <StatusDot state={current ? 'active' : 'off'} />
+      )}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="min-w-0 flex-1 truncate">{mission.title}</span>
+        <span className="shrink-0 font-mono text-micro text-mute">
+          {formatRelativeTime(mission.updatedAt)}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function AgentRow({ agent, engineName }: { agent: AgentNode; engineName: string | null }) {
+  const isLocal = agent.provider === 'local-brain';
+  const needsAttention = agent.status === 'error' || agent.status === 'blocked';
+  // The engine is installed and only has to be started.
+  const isStandby = isLocal && agent.status === 'offline' && engineName !== null;
+  return (
+    <li className="row">
+      {needsAttention ? (
+        <TriangleAlert size={14} className="mx-px text-ink" />
+      ) : (
+        <StatusDot state={AGENT_DOTS[agent.status] ?? 'off'} />
+      )}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="shrink-0 text-ink">{agent.name}</span>
+        <span
+          title={agent.model ?? undefined}
+          className="truncate rounded-md bg-raised px-1.5 text-micro leading-5"
+        >
+          {isLocal ? (engineName ?? 'Local') : (agent.model ?? 'Cloud')}
+        </span>
+        <span className={`ml-auto shrink-0 text-xs ${needsAttention ? 'text-ink' : ''}`}>
+          {isStandby ? 'Standby' : AGENT_STATUS_LABELS[agent.status]}
+        </span>
+      </span>
+    </li>
   );
 }
 
 interface LeftRailProps {
+  systemStatus: SystemStatus;
+
   workspaces: Workspace[];
   workspacesLoading: boolean;
   workspacesError: string | null;
-  selectedWorkspacePath: string;
+  activeWorkspacePath: string | null;
   addingWorkspace: boolean;
-  onSelectWorkspace: (path: string) => void;
+  onOpenWorkspace: (path: string) => void;
   onAddWorkspace: () => void;
   onRetryWorkspaces: () => void;
 
+  /** Missions of the active workspace. */
   missions: MissionSession[];
   missionsLoading: boolean;
   missionsError: string | null;
@@ -89,18 +156,18 @@ interface LeftRailProps {
   onRetryAgents: () => void;
 
   engine: LocalEngineStatus | null;
-  engineLoading: boolean;
   engineError: string | null;
-  onInspectEngine: () => void;
+  onShowEngine: () => void;
 }
 
 export function LeftRail({
+  systemStatus,
   workspaces,
   workspacesLoading,
   workspacesError,
-  selectedWorkspacePath,
+  activeWorkspacePath,
   addingWorkspace,
-  onSelectWorkspace,
+  onOpenWorkspace,
   onAddWorkspace,
   onRetryWorkspaces,
   missions,
@@ -115,305 +182,157 @@ export function LeftRail({
   agentsError,
   onRetryAgents,
   engine,
-  engineLoading,
   engineError,
-  onInspectEngine,
+  onShowEngine,
 }: LeftRailProps) {
-  const visibleMissions = selectedWorkspacePath
-    ? missions.filter((m) => m.workspacePath === selectedWorkspacePath)
-    : missions;
-
-  const needsFirstWorkspace =
-    !workspacesLoading && !workspacesError && workspaces.length === 0;
-
-  const engineFooter = (() => {
-    if (engineLoading && !engine) {
-      return { isError: false, state: 'off' as LedState, label: 'Loading', summary: 'Checking' };
-    }
-    if (engineError && !engine) {
-      return { isError: true, state: 'off' as LedState, label: 'Error', summary: 'Unavailable' };
-    }
-    if (!engine) {
-      return { isError: false, state: 'off' as LedState, label: 'Unknown', summary: '—' };
-    }
-    if (engine.engine === 'none') {
-      return {
-        isError: false,
-        state: 'off' as LedState,
-        label: 'No engine',
-        summary: `Rec: ${RUNTIME_LABELS[engine.recommendation.runtime]}`,
-      };
-    }
-    const runtime = engine.runtimes[engine.engine];
-    return {
-      isError: false,
-      state: runtime.running ? ('on' as LedState) : ('off' as LedState),
-      label: runtime.running ? 'Running' : 'Stopped',
-      summary: RUNTIME_LABELS[engine.engine],
-    };
-  })();
+  const engineState = engine ? describeEngine(engine) : null;
+  const engineName = engine && engine.engine !== 'none' && engineState ? engineState.name : null;
 
   return (
-    <aside
-      aria-label="Mission and fleet"
-      className="flex min-h-0 flex-col border-edge bg-surface max-[959px]:border-b min-[960px]:border-r"
-    >
-      <div className="zone-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {/* Workspaces */}
-        <section aria-label="Workspaces" className="shrink-0">
-          <SectionHeader
-            title="Workspaces"
-            count={workspacesLoading || workspacesError ? undefined : workspaces.length}
-            action={
-              <button
-                type="button"
-                onClick={onAddWorkspace}
-                disabled={addingWorkspace}
-                aria-label="Add workspace"
-                className={`${
-                  needsFirstWorkspace ? 'control-primary' : 'control text-slate-100'
-                } inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap`}
-              >
-                {addingWorkspace ? 'Adding' : 'Add'}
-              </button>
-            }
+    <aside aria-label="Workspaces, missions, and agents" className="flex min-h-0 flex-col">
+      {/* 72px puts the brand on the same center line as the canvas header. */}
+      <header
+        className={`app-drag-region flex h-18 shrink-0 items-center gap-2 pr-3.5 ${IS_MAC ? 'pl-22' : 'pl-3.5'}`}
+      >
+        <FuseLogo size={26} />
+        <span className="text-base font-semibold tracking-[-0.02em]">Fuse</span>
+        <span role="status" className="ml-auto flex items-center gap-1 text-xs text-dim">
+          {systemStatus !== 'ready' && SYSTEM_STATUS_LABELS[systemStatus]}
+          <StatusDot
+            state={systemStatus === 'ready' ? 'active' : 'off'}
+            srLabel={systemStatus === 'ready' ? 'Ready' : undefined}
           />
+        </span>
+      </header>
 
+      <div className="zone-scroll min-h-0 flex-1 space-y-6 pb-3">
+        <Section
+          title="Workspaces"
+          action={
+            <button
+              type="button"
+              onClick={onAddWorkspace}
+              disabled={addingWorkspace}
+              aria-label="Add workspace"
+              title="Add workspace"
+              className="icon-btn"
+            >
+              <Plus size={14} />
+            </button>
+          }
+        >
           {workspacesLoading ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex h-11 items-center border-b border-edge px-3 text-xs text-slate-400"
-            >
-              Loading
-            </div>
+            <Hint>Loading</Hint>
           ) : workspacesError ? (
-            <PaneError message={workspacesError} onRetry={onRetryWorkspaces} />
+            <ErrorNote message={workspacesError} onRetry={onRetryWorkspaces} className="px-2 py-1.5" />
           ) : workspaces.length === 0 ? (
-            <div className="border-b border-edge px-3 py-2 text-xs text-slate-400">
-              No workspaces added.
-            </div>
+            <Hint>No workspaces yet</Hint>
           ) : (
-            <div className="space-y-1 border-b border-edge px-3 py-2">
-              <label htmlFor="workspace-filter-select" className="sr-only">
-                Filter missions by workspace
-              </label>
-              <select
-                id="workspace-filter-select"
-                value={selectedWorkspacePath}
-                onChange={(event) => onSelectWorkspace(event.target.value)}
-                className="well h-7 w-full cursor-pointer rounded px-2 text-xs text-slate-100"
-              >
-                <option value="">All workspaces ({workspaces.length})</option>
-                {workspaces.map((ws) => (
-                  <option key={ws.path} value={ws.path}>
-                    {ws.name}
-                  </option>
-                ))}
-              </select>
-              {selectedWorkspacePath && (
-                <p
-                  className="truncate font-mono text-[11px] text-slate-400"
-                  title={selectedWorkspacePath}
-                >
-                  {selectedWorkspacePath}
-                </p>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* Missions */}
-        <section aria-label="Missions" className="flex shrink-0 flex-col">
-          <SectionHeader
-            title="Missions"
-            count={missionsLoading || missionsError ? undefined : visibleMissions.length}
-            action={
-              <button
-                type="button"
-                onClick={onOpenNewMission}
-                className={`${
-                  needsFirstWorkspace ? 'control text-slate-100' : 'control-primary'
-                } inline-flex h-6 shrink-0 cursor-pointer items-center rounded px-2 text-[11px] font-medium whitespace-nowrap`}
-              >
-                New Mission
-              </button>
-            }
-          />
-
-          {missionsLoading ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex min-h-[104px] items-start border-b border-edge px-3 py-3 text-xs text-slate-400"
-            >
-              Loading
-            </div>
-          ) : missionsError ? (
-            <PaneError message={missionsError} onRetry={onRetryMissions} />
-          ) : visibleMissions.length === 0 ? (
-            <div className="border-b border-edge px-3 py-3 text-xs text-slate-400">
-              {workspaces.length === 0
-                ? 'Add a workspace first.'
-                : selectedWorkspacePath
-                  ? 'No missions in this workspace.'
-                  : 'No missions.'}
-            </div>
-          ) : (
-            <ul className="border-b border-edge">
-              {visibleMissions.map((mission, index) => {
-                const isSelected = mission.id === selectedMissionId;
+            <ul className="space-y-0.5">
+              {workspaces.map((workspace) => {
+                const isActive = workspace.path === activeWorkspacePath;
                 return (
-                  <li
-                    key={mission.id}
-                    className={index > 0 ? 'border-t border-edge' : undefined}
-                  >
+                  <li key={workspace.path}>
                     <button
                       type="button"
-                      onClick={() => onSelectMission(mission.id)}
-                      aria-pressed={isSelected}
-                      className={`flex h-[52px] w-full cursor-pointer flex-col justify-center gap-1 border-l-2 py-1.5 pr-3 pl-[10px] text-left transition-colors duration-100 active:translate-y-px ${
-                        isSelected
-                          ? 'border-l-electric bg-chassis text-slate-100'
-                          : 'border-l-transparent bg-surface text-slate-300 hover:bg-chassis/60 hover:text-slate-100'
-                      }`}
+                      aria-current={isActive ? 'true' : undefined}
+                      title={workspace.path}
+                      onClick={() => onOpenWorkspace(workspace.path)}
+                      className={`row ${isActive ? 'bg-raised' : ''}`}
                     >
-                      <div className="flex w-full min-w-0 items-baseline justify-between gap-2">
-                        <span className="truncate text-xs font-medium text-slate-100" title={mission.title}>
-                          {mission.title}
-                        </span>
-                        {mission.status === 'failed' ? (
-                          <span className="inline-flex shrink-0 items-baseline gap-1 font-mono text-[11px] leading-none font-medium tracking-[0.04em] text-slate-100 uppercase">
-                            <AlertIcon width={11} height={11} className="relative top-[1.5px] shrink-0" />
-                            {MISSION_STATUS_LABELS[mission.status]}
-                          </span>
-                        ) : (
-                          mission.status !== 'active' && (
-                            <span className="shrink-0 font-mono text-[11px] leading-none tracking-[0.04em] text-slate-400 uppercase">
-                              {MISSION_STATUS_LABELS[mission.status]}
-                            </span>
-                          )
-                        )}
-                      </div>
-                      <div className="grid w-full grid-cols-[minmax(0,1fr)_3.25rem_2.25rem] items-baseline gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
-                        <span className="truncate">
-                          {workspaceNameFromPath(mission.workspacePath)}
-                        </span>
-                        <span className="truncate text-slate-300">
-                          {STAGE_LABELS[mission.stage]}
-                        </span>
-                        <span className="text-right">
-                          {formatRelativeTime(mission.updatedAt)}
-                        </span>
-                      </div>
+                      <Folder />
+                      <span className="truncate">{workspace.name}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
           )}
-        </section>
+        </Section>
 
-        {/* Agent squad */}
-        <section aria-label="Agent squad" className="shrink-0">
-          <SectionHeader
-            title="Agent squad"
-            count={agentsLoading || agentsError ? undefined : agents.length}
-            action={
-              <button
-                type="button"
-                onClick={onRetryAgents}
-                disabled={agentsLoading}
-                aria-label="Refresh agent squad status"
-                title="Refresh agents"
-                className="control flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-slate-300 hover:text-slate-100"
-              >
-                <RefreshIcon width={12} height={12} />
-              </button>
-            }
-          />
-
-          {agentsLoading && agents.length === 0 ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex h-24 items-start border-b border-edge px-3 py-2 text-xs text-slate-400"
+        <Section
+          title="Missions"
+          action={
+            <button
+              type="button"
+              onClick={onOpenNewMission}
+              aria-label="New mission"
+              title="New mission"
+              className="icon-btn"
             >
-              Loading
-            </div>
-          ) : agentsError && agents.length === 0 ? (
-            <PaneError message={agentsError} onRetry={onRetryAgents} />
-          ) : agents.length === 0 ? (
-            <p className="border-b border-edge px-3 py-2.5 text-xs text-slate-400">
-              No agents detected.
-            </p>
+              <Plus size={14} />
+            </button>
+          }
+        >
+          {missionsLoading ? (
+            <Hint>Loading</Hint>
+          ) : missionsError ? (
+            <ErrorNote message={missionsError} onRetry={onRetryMissions} className="px-2 py-1.5" />
+          ) : missions.length === 0 ? (
+            <Hint>No missions yet</Hint>
           ) : (
-            <ul className="border-b border-edge">
-              {agents.map((agent, index) => {
-                const needsAttention = agent.status === 'error' || agent.status === 'blocked';
-                return (
-                  <li
-                    key={agent.id}
-                    className={`grid h-8 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline content-center gap-2 px-3 ${
-                      index > 0 ? 'border-t border-edge' : ''
-                    }`}
-                  >
-                    <span className="whitespace-nowrap text-xs font-medium text-slate-100">
-                      {agent.name}
-                    </span>
-                    <span
-                      className="min-w-0 truncate text-right font-mono text-[11px] text-slate-400"
-                      title={agent.model ?? undefined}
-                    >
-                      {agent.model ?? ''}
-                    </span>
-                    {needsAttention ? (
-                      <span className="inline-flex items-baseline gap-1 justify-self-end whitespace-nowrap font-mono text-[11px] font-medium text-slate-100">
-                        <AlertIcon
-                          width={11}
-                          height={11}
-                          className="relative top-[1px] shrink-0"
-                        />
-                        {AGENT_STATUS_LABELS[agent.status]}
-                      </span>
-                    ) : (
-                      <StatusLed
-                        state={agentLedState(agent.status)}
-                        label={AGENT_STATUS_LABELS[agent.status]}
-                        mono
-                        className="justify-self-end"
-                      />
-                    )}
-                  </li>
-                );
-              })}
+            <ul className="space-y-0.5">
+              {missions.map((mission) => (
+                <li key={mission.id}>
+                  <MissionRow
+                    mission={mission}
+                    current={mission.id === selectedMissionId}
+                    onSelect={() => onSelectMission(mission.id)}
+                  />
+                </li>
+              ))}
             </ul>
           )}
-        </section>
+        </Section>
+
+        <Section
+          title="Agent squad"
+          action={
+            <button
+              type="button"
+              onClick={onRetryAgents}
+              disabled={agentsLoading}
+              aria-label="Refresh agents"
+              title="Refresh agents"
+              className="icon-btn"
+            >
+              <RefreshCw size={12} />
+            </button>
+          }
+        >
+          {agentsError ? (
+            <ErrorNote message={agentsError} onRetry={onRetryAgents} className="px-2 py-1.5" />
+          ) : agents.length === 0 ? (
+            <Hint>{agentsLoading ? 'Loading' : 'No agents found'}</Hint>
+          ) : (
+            <ul className="space-y-0.5">
+              {agents.map((agent) => (
+                <AgentRow key={agent.id} agent={agent} engineName={engineName} />
+              ))}
+            </ul>
+          )}
+        </Section>
       </div>
 
-      {/* Pinned Local Brain footer row (right padding matches 6px scrollbar gutter above) */}
-      <footer className="shrink-0 border-t border-edge bg-surface">
+      <footer className="px-2 pt-1 pb-3">
         <button
           type="button"
-          onClick={onInspectEngine}
-          aria-label="Jump to Local Brain engine inspector"
-          className="grid h-9 w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-baseline content-center gap-2 pl-3 pr-[18px] text-left transition-colors duration-100 hover:bg-chassis active:translate-y-px"
+          onClick={onShowEngine}
+          title="Show Local Brain"
+          className="row h-9"
         >
-          <span className="text-[11px] font-semibold tracking-[0.06em] text-slate-400 uppercase">
-            Local Brain
-          </span>
-          <span className="truncate font-mono text-[11px] text-slate-300">
-            {engineFooter.summary}
-          </span>
-          {engineFooter.isError ? (
-            <span className="inline-flex items-baseline gap-1 whitespace-nowrap font-mono text-[11px] font-medium text-slate-100">
-              <AlertIcon width={11} height={11} className="relative top-[1px] shrink-0" />
-              {engineFooter.label}
-            </span>
+          {engineError ? (
+            <TriangleAlert size={14} className="mx-px text-ink" />
           ) : (
-            <StatusLed state={engineFooter.state} label={engineFooter.label} mono />
+            <StatusDot state={engineState?.running ? 'on' : 'off'} />
           )}
+          <span className="truncate">
+            {engineError
+              ? 'Local Brain unavailable'
+              : engineState
+                ? `${engineState.name} · ${engineState.status}`
+                : 'Checking Local Brain'}
+          </span>
         </button>
       </footer>
     </aside>

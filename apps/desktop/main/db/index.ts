@@ -11,6 +11,9 @@ import type {
   Workspace,
 } from '@fuse/shared';
 
+/** The branch changes outside Fuse, so it is read when asked for and never stored. */
+export type StoredWorkspace = Omit<Workspace, 'branch'>;
+
 const SCHEMA_V1 = `
   CREATE TABLE workspaces (
     path TEXT PRIMARY KEY,
@@ -91,12 +94,12 @@ export function openStore(path: string) {
   return {
     close: () => db.close(),
 
-    listWorkspaces(): Workspace[] {
+    listWorkspaces(): StoredWorkspace[] {
       const rows = db.prepare('SELECT path FROM workspaces ORDER BY last_used_at DESC').all();
       return (rows as { path: string }[]).map(({ path }) => ({ path, name: basename(path) || path }));
     },
 
-    addWorkspace(path: string): Workspace {
+    addWorkspace(path: string): StoredWorkspace {
       db.prepare(
         `INSERT INTO workspaces (path, last_used_at) VALUES (?, ?)
          ON CONFLICT (path) DO UPDATE SET last_used_at = excluded.last_used_at`,

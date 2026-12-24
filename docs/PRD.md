@@ -1,10 +1,10 @@
 # Fuse v1 PRD
 
-Status: locked. Changes to this blueprint go through the leader on `main`.
+Status: locked. Changes to this blueprint land on `main`.
 
 ## Product
 
-Fuse is a 3-zone desktop command center for AI coding agents. It runs cloud agents and a built-in local model side by side, and moves each mission through one fixed lifecycle.
+Fuse is a desktop command center for AI coding agents. It runs cloud agents and a built-in local model side by side, and moves each mission through one fixed lifecycle.
 
 ### Launch phases
 
@@ -19,41 +19,41 @@ Every mission moves through five stages, in this order:
 
 **Plan → Spec → Build → Verify → Ship**
 
-## Visual identity: Cobalt / Electric Blue
+## Visual identity: Obsidian and Cobalt
 
-The aesthetic is a precision desktop tool. The binding UI rules are in [AGENTS.md](../AGENTS.md).
+A native desktop app: an obsidian shell, one raised canvas, soft borders, and one blue accent. The binding design tokens and UI rules are in [AGENTS.md](../AGENTS.md).
 
 | Role | Value |
 | --- | --- |
-| Chassis (deep slate/obsidian background) | `#0B0F17` |
-| Surface (elevated tactical panels) | `#121826` |
-| Border (crisp, 1px) | `#1E293B` |
-| Primary accent (Cobalt) | `#2563EB` |
-| Primary accent (Electric Blue) | `#3B82F6` |
+| Window frame and rail | `#050507` |
+| Canvas | `#0C0E12` |
+| Cards and command dock | `#11141B` |
+| Recessed pills and code | `#080A0E` |
+| Borders | White at 7% |
+| Accent (Cobalt) | `#2563EB` |
 
-Controls feel like physical switches. State is shown with labeled status LEDs. Telemetry readouts are monospace.
+## Layout: two panes and a drawer
 
-## Layout: 3-zone command center
+### Left rail: Mission and Fleet
 
-### Zone 1: left rail, Mission & Fleet
+- Fuse logo and app status
+- Workspaces, and the missions of the active workspace
+- Agent squad: connected agents and their models
+- Local engine status
 
-- Workspaces and projects
-- 5-stage lifecycle tracker
-- Roster of connected agents and models
-- Local Brain quick-status pill
+### Canvas: Command and Execution
 
-### Zone 2: center canvas, Command & Execution
-
-- Active mission stream
-- Agent timeline and diffs
-- Tactile command composer
-
-### Zone 3: right inspector, Telemetry & Hardware
-
-- Live PC Spec Scanner readout: CPU, RAM, GPU, VRAM
-- Local Brain engine status
+- Header: breadcrumb, 5-stage lifecycle switch, live telemetry pill, window buttons
+- Start screen with quick start actions when no mission is open
+- Active mission stream: agent timeline, code, and diffs
 - Active worktree and files
-- Token and latency meters
+- Floating command dock with an agent selector and the current git branch
+
+### Slide-over drawer: Hardware and Local Brain
+
+- System load: CPU and RAM, plus GPU, VRAM, token, and latency meters once they are measured
+- Hardware profile from the PC Spec Scanner, with a rescan action
+- Local Brain engine status and recommended model
 
 ## Hybrid local/cloud architecture
 

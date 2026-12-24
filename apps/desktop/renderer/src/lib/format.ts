@@ -1,10 +1,18 @@
-import type { AgentStatus, LifecycleStage, LocalRuntimeId, MissionStatus } from '@fuse/shared';
+import type {
+  AgentNode,
+  AgentStatus,
+  LifecycleStage,
+  LocalEngineStatus,
+  LocalRuntimeId,
+  MissionSession,
+  MissionStatus,
+} from '@fuse/shared';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
 
 export function formatBytes(bytes: number): string {
-  if (bytes >= GiB) return `${(bytes / GiB).toFixed(bytes >= 10 * GiB ? 1 : 2)} GB`;
+  if (bytes >= GiB) return `${(bytes / GiB).toFixed(1)} GB`;
   if (bytes >= MiB) return `${Math.round(bytes / MiB)} MB`;
   return `${Math.round(bytes / 1024)} KB`;
 }
@@ -29,22 +37,42 @@ export function formatClockTime(epochMs: number): string {
   });
 }
 
-function pad2(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
+/** Time only for today, date and time for anything older. */
 export function formatEventTimestamp(epochMs: number): string {
   const date = new Date(epochMs);
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
+  const isToday = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString('en-US', {
+    ...(isToday ? {} : { month: 'short', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+}
 
-  if (sameDay) {
-    return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
-  }
-  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+/** "13th Gen Intel(R) Core(TM) i7-1355U" becomes "i7-1355U". */
+export function shortCpuName(model: string): string {
+  const short = model
+    .replace(/\((R|TM|C)\)/gi, '')
+    .replace(/@.*$|\bw\/.*$|\bwith\b.*$/i, '')
+    .replace(/\b\d+(st|nd|rd|th) Gen\b/i, '')
+    .replace(/\b\d+-Cores?\b/i, '')
+    .replace(/\b(CPU|Processor|Intel|AMD)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^Core (?=i\d)/, '');
+  return short || model;
+}
+
+/** "Intel(R) Iris(R) Xe Graphics" becomes "Intel Iris Xe". */
+export function shortGpuName(name: string): string {
+  const short = name
+    .replace(/\((R|TM|C)\)/gi, '')
+    .replace(/^NVIDIA\b/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^GeForce (?=[RG]TX|MX)/i, '')
+    .replace(/ (Graphics|GPU)$/i, '');
+  return short || name;
 }
 
 export function formatRelativeTime(epochMs: number): string {
@@ -98,6 +126,20 @@ export const RUNTIME_LABELS: Record<LocalRuntimeId, string> = {
   ollama: 'Ollama',
 };
 
+/** The engine Fuse uses now, or the one it recommends when none is installed. */
+export function describeEngine({ engine, runtimes, recommendation }: LocalEngineStatus) {
+  if (engine === 'none') {
+    return {
+      name: RUNTIME_LABELS[recommendation.runtime],
+      version: null,
+      status: 'Not installed',
+      running: false,
+    };
+  }
+  const { running, version } = runtimes[engine];
+  return { name: RUNTIME_LABELS[engine], version, status: running ? 'Ready' : 'Stopped', running };
+}
+
 export const MISSION_STATUS_LABELS: Record<MissionStatus, string> = {
   active: 'Active',
   paused: 'Paused',
@@ -108,12 +150,21 @@ export const MISSION_STATUS_LABELS: Record<MissionStatus, string> = {
 export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
   offline: 'Offline',
   idle: 'Ready',
-  running: 'Running',
+  running: 'Active',
   blocked: 'Blocked',
   error: 'Error',
 };
 
-export function workspaceNameFromPath(workspacePath: string): string {
-  const parts = workspacePath.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? workspacePath;
+/** "Claude (Opus 5.6)", or the bare name when no model is known. */
+export function agentLabel({ name, model }: AgentNode): string {
+  return model ? `${name} (${model})` : name;
+}
+
+/** "Mission 03": the mission's place in its workspace, oldest first. */
+export function missionLabel(mission: MissionSession, missions: MissionSession[]): string {
+  const earlier = missions.filter(
+    (other) =>
+      other.workspacePath === mission.workspacePath && other.createdAt < mission.createdAt,
+  );
+  return `Mission ${String(earlier.length + 1).padStart(2, '0')}`;
 }
