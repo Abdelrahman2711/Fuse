@@ -11,7 +11,7 @@ export function stageBlocker(
   execution: MissionExecution,
 ): string | null {
   if (status === 'completed') return 'This mission is finished';
-  const { runs, plan, verified } = execution;
+  const { runs, plan, built, verified } = execution;
   if (runs.some((run) => run.status === 'running')) return 'Stop the run first';
   switch (stage) {
     case 'plan':
@@ -20,9 +20,7 @@ export function stageBlocker(
     case 'build':
       return plan === null ? 'Needs a plan first' : null;
     case 'verify':
-      return runs.some((run) => run.stage === 'build' && run.status === 'succeeded')
-        ? null
-        : 'Needs a finished build first';
+      return built ? null : 'Needs a finished build first';
     case 'ship':
       return verified ? null : 'Needs passing checks first';
   }

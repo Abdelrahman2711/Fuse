@@ -7,6 +7,8 @@ export interface PromptInput {
   /** The newest plan or spec, or null before the first one. */
   plan: string | null;
   failedChecks: VerifyResult[];
+  /** The project's file names, for an agent that cannot open files itself. Null for one that can. */
+  projectFiles: string[] | null;
 }
 
 const CHECK_OUTPUT_MAX_CHARS = 6000;
@@ -21,11 +23,14 @@ Do not commit, push, or change branches: Fuse does that. You cannot run most she
 };
 
 /** Each run starts fresh, so the prompt carries everything the agent needs to know. */
-export function buildPrompt({ stage, title, request, plan, failedChecks }: PromptInput): string {
+export function buildPrompt({ stage, title, request, plan, failedChecks, projectFiles }: PromptInput): string {
+  const planTag = stage === 'build' ? 'approved_plan' : 'current_plan';
   return [
     TASKS[stage],
+    projectFiles &&
+      `You cannot open files. Work from the file names below, and say which files you would need to read to be sure.\n<project_files>\n${projectFiles.join('\n')}\n</project_files>`,
     `<mission>\n${title}\n</mission>`,
-    plan && `<${stage === 'build' ? 'approved_plan' : 'current_plan'}>\n${plan}\n</${stage === 'build' ? 'approved_plan' : 'current_plan'}>`,
+    plan && `<${planTag}>\n${plan}\n</${planTag}>`,
     ...failedChecks.map(
       ({ command, output }) =>
         `<failed_check command="${command}">\n${output.slice(-CHECK_OUTPUT_MAX_CHARS)}\n</failed_check>`,

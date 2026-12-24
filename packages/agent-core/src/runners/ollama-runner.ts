@@ -219,8 +219,14 @@ export function createOllamaRunner(
           }),
           signal: request.signal,
         });
-      } catch {
+      } catch (error) {
         if (request.signal.aborted) return finishCancelled();
+        // Node gives up after five minutes without an answer, which a slow PC can need to load a model.
+        if (error instanceof Error && isRecord(error.cause) && error.cause.code === 'UND_ERR_HEADERS_TIMEOUT') {
+          return finishError(
+            `Ollama took more than 5 minutes to load ${model.modelId}. Close other apps and try again`,
+          );
+        }
         return finishError(
           'Ollama is not running. Start Ollama in the hardware drawer and try again',
         );
@@ -256,6 +262,7 @@ export function createOllamaRunner(
 
       let buffer = '';
       let sawDone = false;
+      let thinking = false;
 
       const processLine = (rawLine: string): string | null => {
         const line = rawLine.trim();
@@ -272,8 +279,13 @@ export function createOllamaRunner(
         if (typeof parsed.error === 'string' && parsed.error.trim()) {
           return `Ollama error: ${cleanErrorText(parsed.error)}`;
         }
-        if (isRecord(parsed.message) && typeof parsed.message.content === 'string') {
-          queueText(parsed.message.content);
+        if (isRecord(parsed.message)) {
+          // The reasoning is not the answer, so the page only hears that it started.
+          if (!thinking && typeof parsed.message.thinking === 'string' && parsed.message.thinking) {
+            thinking = true;
+            emitEvent('status', 'Thinking');
+          }
+          if (typeof parsed.message.content === 'string') queueText(parsed.message.content);
         }
         if (parsed.done === true) {
           sawDone = true;

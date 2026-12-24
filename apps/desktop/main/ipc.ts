@@ -1,32 +1,54 @@
-import { getLocalEngineStatus, listAgents, readGitBranch, scanHardware } from '@fuse/agent-core';
 import {
+  type AgentRunner,
+  createClaudeRunner,
+  createOllamaRunner,
+  getLocalEngineStatus,
+  listAgents,
+  readGitBranch,
+  scanHardware,
+  startOllama,
+  stopOllama,
+} from '@fuse/agent-core';
+import {
+  type AgentRunnerId,
   type FuseInvokeApi,
   type HardwareProfile,
   IPC_INVOKE_CHANNELS,
+  IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
+  type LocalEngineStatus,
   MISSION_MESSAGE_MAX_LENGTH,
   MISSION_TITLE_MAX_LENGTH,
 } from '@fuse/shared';
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
+import { createExecution, type Execution, requireText } from './execution.ts';
 
-/** Milestone 2 channels, until their handlers land. */
-const notReady = async (): Promise<never> => {
-  throw new Error('This is not available yet.');
-};
-
-function requireText(value: unknown, label: string, maxLength: number): string {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) throw new Error(`${label} cannot be empty.`);
-  if (text.length > maxLength) throw new Error(`${label} cannot be longer than ${maxLength} characters.`);
-  return text;
-}
+const DEFAULT_CONTEXT_TOKENS = 8192;
 
 async function withBranch(workspace: StoredWorkspace) {
   return { ...workspace, branch: await readGitBranch(workspace.path) };
 }
 
-export function registerIpcHandlers(store: Store): void {
+/** Local Brain runs on Ollama only, whatever engine suits the machine best. */
+function localRunner(status: LocalEngineStatus): AgentRunner {
+  const { engine, runtimes, availableModels, recommendation } = status;
+  if (!runtimes.ollama.installed) throw new Error('Ollama is not installed. Get it from https://ollama.com.');
+  if (!runtimes.ollama.running) throw new Error('Ollama is not running. Start it in the hardware drawer.');
+  const models = engine === 'ollama' ? availableModels : [];
+  const model = models.find(({ id }) => id === recommendation.modelId) ?? models[0];
+  if (!model) {
+    const suggestion = recommendation.runtime === 'ollama' ? recommendation.modelId : null;
+    throw new Error(`Ollama has no model yet. Run "ollama pull ${suggestion ?? 'qwen3.5:4b'}" in a terminal.`);
+  }
+  return createOllamaRunner({
+    modelId: model.id,
+    modelSizeBytes: model.sizeBytes,
+    contextTokens: recommendation.contextCapTokens ?? DEFAULT_CONTEXT_TOKENS,
+  });
+}
+
+export function registerIpcHandlers(store: Store): Execution {
   let scan: Promise<HardwareProfile> | null = null;
   let scanning = false;
 
@@ -51,9 +73,30 @@ export function registerIpcHandlers(store: Store): void {
 
   const engineStatus = async () => getLocalEngineStatus(await (scan ?? rescan()));
 
+  const execution = createExecution({
+    store,
+    send(event) {
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(IPC_RUN_EVENT_CHANNEL, event);
+    },
+    async createRunner(id: AgentRunnerId) {
+      if (id === 'claude') return createClaudeRunner();
+      if (id === 'local-brain') return localRunner(await engineStatus());
+      throw new Error('Only Claude and Local Brain can run missions for now.');
+    },
+  });
+
   const handlers: FuseInvokeApi = {
     scanHardware: rescan,
     getLocalEngineStatus: engineStatus,
+    startLocalBrain: async () => {
+      await startOllama();
+      return engineStatus();
+    },
+    stopLocalBrain: async () => {
+      if (execution.missionOf('local-brain')) throw new Error('Stop the Local Brain run first.');
+      await stopOllama();
+      return engineStatus();
+    },
     listWorkspaces: () => Promise.all(store.listWorkspaces().map(withBranch)),
     addWorkspace: async () => {
       const options: OpenDialogOptions = { title: 'Add workspace', properties: ['openDirectory'] };
@@ -71,7 +114,7 @@ export function registerIpcHandlers(store: Store): void {
       }),
     updateMissionStage: async ({ missionId, stage }) => {
       if (!LIFECYCLE_STAGES.includes(stage)) throw new Error('That lifecycle stage does not exist.');
-      return store.updateMissionStage({ missionId, stage });
+      return execution.updateStage(missionId, stage);
     },
     listMissionEvents: async (missionId) => store.listMissionEvents(missionId),
     postMissionMessage: async ({ missionId, text }) =>
@@ -79,17 +122,19 @@ export function registerIpcHandlers(store: Store): void {
         missionId,
         text: requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH),
       }),
-    startLocalBrain: notReady,
-    stopLocalBrain: notReady,
-    getMissionExecution: notReady,
-    startRun: notReady,
-    cancelRun: notReady,
-    createWorktree: notReady,
-    getDiff: notReady,
-    commitAndMerge: notReady,
-    discardWorktree: notReady,
-    runVerify: notReady,
-    listAgents: async () => listAgents(await engineStatus()),
+    getMissionExecution: execution.getExecution,
+    startRun: execution.startRun,
+    cancelRun: execution.cancelRun,
+    createWorktree: execution.createWorktree,
+    getDiff: execution.getDiff,
+    commitAndMerge: execution.commitAndMerge,
+    discardWorktree: execution.discardWorktree,
+    runVerify: execution.runVerify,
+    listAgents: async () =>
+      (await listAgents(await engineStatus())).map((agent) => {
+        const missionId = execution.missionOf(agent.provider);
+        return missionId ? { ...agent, status: 'running', missionId } : agent;
+      }),
     controlWindow: async (action) => {
       const window = BrowserWindow.getAllWindows()[0];
       if (action === 'minimize') window?.minimize();
@@ -104,4 +149,5 @@ export function registerIpcHandlers(store: Store): void {
     const handler = handlers[method] as (...args: unknown[]) => Promise<unknown>;
     ipcMain.handle(IPC_INVOKE_CHANNELS[method], (_event, ...args: unknown[]) => handler(...args));
   }
+  return execution;
 }

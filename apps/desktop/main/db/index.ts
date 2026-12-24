@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { WorktreeRecord } from '@fuse/agent-core';
 import type {
+  AgentRun,
+  AgentRunnerId,
+  AgentStreamEvent,
   CreateMissionInput,
   HardwareProfile,
+  LifecycleStage,
   MissionEvent,
   MissionSession,
   PostMissionMessageInput,
   UpdateMissionStageInput,
+  VerifyResult,
   Workspace,
 } from '@fuse/shared';
 
@@ -44,6 +50,46 @@ const SCHEMA_V1 = `
   PRAGMA user_version = 1;
 `;
 
+/** Milestone 2: agent runs, the branch of each worktree, and the last checks. */
+const SCHEMA_V2 = `
+  ALTER TABLE missions ADD COLUMN branch_name TEXT;
+  ALTER TABLE missions ADD COLUMN base_branch TEXT;
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL REFERENCES missions (id),
+    runner_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    status TEXT NOT NULL,
+    result_text TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER
+  ) STRICT;
+  CREATE INDEX runs_by_mission ON runs (mission_id, started_at);
+  CREATE TABLE run_events (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs (id),
+    event TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX run_events_by_run ON run_events (run_id, id);
+  CREATE TABLE verifications (
+    mission_id TEXT PRIMARY KEY REFERENCES missions (id),
+    verified_at INTEGER NOT NULL,
+    tree TEXT,
+    results TEXT NOT NULL
+  ) STRICT;
+  PRAGMA user_version = 2;
+`;
+
+const RUN_COLUMNS = `id, mission_id AS missionId, runner_id AS runnerId, stage, status,
+  started_at AS startedAt, ended_at AS endedAt`;
+
+export interface Verification {
+  verifiedAt: number;
+  /** The worktree's content when the checks ended. Null outside a git repository. */
+  tree: string | null;
+  results: VerifyResult[];
+}
+
 const MISSION_COLUMNS = `id, title, workspace_path AS workspacePath, worktree_path AS worktreePath,
   stage, status, created_at AS createdAt, updated_at AS updatedAt`;
 
@@ -74,8 +120,11 @@ export function openStore(path: string) {
 
   transaction(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 0) db.exec(SCHEMA_V1);
-    else if (version !== 1) throw new Error('This Fuse database was created by a newer version of Fuse.');
+    if (typeof version !== 'number' || version > 2) {
+      throw new Error('This Fuse database was created by a newer version of Fuse.');
+    }
+    if (version < 1) db.exec(SCHEMA_V1);
+    if (version < 2) db.exec(SCHEMA_V2);
   });
 
   function getMission(id: string): MissionSession {
@@ -91,8 +140,23 @@ export function openStore(path: string) {
     return { id: Number(lastInsertRowid), missionId, createdAt, ...detail };
   }
 
+  function getRun(id: string): AgentRun {
+    const row = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE id = ?`).get(id);
+    if (!row) throw new Error('That run does not exist.');
+    return row as unknown as AgentRun;
+  }
+
+  /** Ends the mission's worktree on record. The caller has deleted it, or is about to. */
+  function forgetWorktree(missionId: string, now: number): void {
+    db.prepare(
+      'UPDATE missions SET worktree_path = NULL, branch_name = NULL, base_branch = NULL, updated_at = ? WHERE id = ?',
+    ).run(now, missionId);
+    db.prepare('DELETE FROM verifications WHERE mission_id = ?').run(missionId);
+  }
+
   return {
     close: () => db.close(),
+    getMission,
 
     listWorkspaces(): StoredWorkspace[] {
       const rows = db.prepare('SELECT path FROM workspaces ORDER BY last_used_at DESC').all();
@@ -159,6 +223,151 @@ export function openStore(path: string) {
         db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, missionId);
         return addEvent(missionId, now, { kind: 'message', text });
       });
+    },
+
+    getWorktree(missionId: string): WorktreeRecord | null {
+      const row = db
+        .prepare(
+          `SELECT id AS missionId, worktree_path AS worktreePath, branch_name AS branchName, base_branch AS baseBranch
+           FROM missions WHERE id = ? AND worktree_path IS NOT NULL`,
+        )
+        .get(missionId);
+      return (row as unknown as WorktreeRecord | undefined) ?? null;
+    },
+
+    saveWorktree({ missionId, worktreePath, branchName, baseBranch }: WorktreeRecord): void {
+      db.prepare(
+        'UPDATE missions SET worktree_path = ?, branch_name = ?, base_branch = ?, updated_at = ? WHERE id = ?',
+      ).run(worktreePath, branchName, baseBranch, Date.now(), missionId);
+    },
+
+    /** `worktree` is null for a mission that worked in the folder itself. */
+    completeMission(missionId: string, worktree: WorktreeRecord | null): MissionSession {
+      return transaction(() => {
+        const now = Date.now();
+        if (worktree) {
+          const { branchName, baseBranch } = worktree;
+          addEvent(missionId, now, { kind: 'merged', branchName, baseBranch });
+          forgetWorktree(missionId, now);
+        }
+        db.prepare("UPDATE missions SET status = 'completed', updated_at = ? WHERE id = ?").run(now, missionId);
+        return getMission(missionId);
+      });
+    },
+
+    discardWorktree(missionId: string, branchName: string): MissionSession {
+      return transaction(() => {
+        const now = Date.now();
+        addEvent(missionId, now, { kind: 'discarded', branchName });
+        forgetWorktree(missionId, now);
+        db.prepare("UPDATE missions SET stage = 'plan' WHERE id = ?").run(missionId);
+        return getMission(missionId);
+      });
+    },
+
+    startRun(missionId: string, runnerId: AgentRunnerId, stage: LifecycleStage, prompt: string): AgentRun {
+      return transaction(() => {
+        const id = randomUUID();
+        const now = Date.now();
+        addEvent(missionId, now, { kind: 'message', text: prompt });
+        db.prepare(
+          `INSERT INTO runs (id, mission_id, runner_id, stage, status, result_text, started_at)
+           VALUES (?, ?, ?, ?, 'running', '', ?)`,
+        ).run(id, missionId, runnerId, stage, now);
+        db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, missionId);
+        return getRun(id);
+      });
+    },
+
+    addRunEvent(event: AgentStreamEvent): void {
+      db.prepare('INSERT INTO run_events (run_id, event) VALUES (?, ?)').run(event.runId, JSON.stringify(event));
+    },
+
+    finishRun(id: string, status: AgentRun['status'], resultText: string): void {
+      const now = Date.now();
+      db.prepare('UPDATE runs SET status = ?, result_text = ?, ended_at = ? WHERE id = ?').run(
+        status,
+        resultText,
+        now,
+        id,
+      );
+      db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, getRun(id).missionId);
+    },
+
+    /** Oldest first. */
+    listRuns(missionId: string): AgentRun[] {
+      const rows = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE mission_id = ? ORDER BY started_at`).all(missionId);
+      return rows as unknown as AgentRun[];
+    },
+
+    /** Oldest first, across all runs. */
+    listRunEvents(missionId: string): AgentStreamEvent[] {
+      const rows = db
+        .prepare(
+          `SELECT event FROM run_events JOIN runs ON runs.id = run_events.run_id
+           WHERE runs.mission_id = ? ORDER BY run_events.id`,
+        )
+        .all(missionId) as { event: string }[];
+      return rows.map(({ event }) => JSON.parse(event) as AgentStreamEvent);
+    },
+
+    /** The newest finished plan or spec. */
+    getPlan(missionId: string): string | null {
+      const row = db
+        .prepare(
+          `SELECT result_text AS plan FROM runs
+           WHERE mission_id = ? AND stage IN ('plan', 'spec') AND status = 'succeeded' AND result_text <> ''
+           ORDER BY started_at DESC LIMIT 1`,
+        )
+        .get(missionId) as { plan: string } | undefined;
+      return row?.plan ?? null;
+    },
+
+    /** The newest finished build since the last discard, or null. */
+    getBuild(missionId: string): AgentRun | null {
+      const row = db
+        .prepare(
+          `SELECT ${RUN_COLUMNS} FROM runs
+           WHERE mission_id = ? AND stage = 'build' AND status = 'succeeded' AND started_at > coalesce(
+             (SELECT max(created_at) FROM mission_events
+              WHERE mission_id = runs.mission_id AND detail ->> 'kind' = 'discarded'), 0)
+           ORDER BY started_at DESC LIMIT 1`,
+        )
+        .get(missionId);
+      return (row as unknown as AgentRun | undefined) ?? null;
+    },
+
+    /** Runs that were active when Fuse last closed ended with it. */
+    failInterruptedRuns(): void {
+      transaction(() => {
+        const rows = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE status = 'running'`).all();
+        for (const { id, missionId, runnerId } of rows as unknown as AgentRun[]) {
+          this.finishRun(id, 'failed', '');
+          this.addRunEvent({
+            missionId,
+            runId: id,
+            runnerId,
+            type: 'error',
+            content: 'Fuse closed during this run. Start it again to continue.',
+            timestamp: Date.now(),
+          });
+        }
+      });
+    },
+
+    getVerification(missionId: string): Verification | null {
+      const row = db
+        .prepare('SELECT verified_at AS verifiedAt, tree, results FROM verifications WHERE mission_id = ?')
+        .get(missionId) as { verifiedAt: number; tree: string | null; results: string } | undefined;
+      return row ? { ...row, results: JSON.parse(row.results) as VerifyResult[] } : null;
+    },
+
+    saveVerification(missionId: string, { verifiedAt, tree, results }: Verification): void {
+      db.prepare(
+        `INSERT INTO verifications (mission_id, verified_at, tree, results) VALUES (?, ?, ?, ?)
+         ON CONFLICT (mission_id) DO UPDATE
+         SET verified_at = excluded.verified_at, tree = excluded.tree, results = excluded.results`,
+      ).run(missionId, verifiedAt, tree, JSON.stringify(results));
     },
 
     saveHardwareScan(profile: HardwareProfile): void {

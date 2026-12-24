@@ -1,13 +1,17 @@
 import { join } from 'node:path';
-import { getTelemetrySnapshot } from '@fuse/agent-core';
+import { getTelemetrySnapshot, stopOllama } from '@fuse/agent-core';
 import { IPC_TELEMETRY_CHANNEL } from '@fuse/shared';
 import { app, BrowserWindow, dialog } from 'electron';
 import { openStore } from './db/index.ts';
+import type { Execution } from './execution.ts';
 import { registerIpcHandlers } from './ipc.ts';
 import iconIco from '../resources/icon.ico?asset';
 import iconPng from '../resources/icon.png?asset';
 
 const TELEMETRY_INTERVAL_MS = 2000;
+const QUIT_TIMEOUT_MS = 8000;
+
+let execution: Execution | null = null;
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -50,20 +54,42 @@ function createWindow(): void {
   }
 }
 
-app
-  .whenReady()
-  .then(() => {
-    registerIpcHandlers(openStore(join(app.getPath('userData'), 'fuse.db')));
-    createWindow();
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+function start(): void {
+  app
+    .whenReady()
+    .then(() => {
+      execution = registerIpcHandlers(openStore(join(app.getPath('userData'), 'fuse.db')));
+      createWindow();
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      });
+    })
+    .catch((error: unknown) => {
+      dialog.showErrorBox('Fuse could not start', String(error));
+      app.exit(1);
     });
-  })
-  .catch((error: unknown) => {
-    dialog.showErrorBox('Fuse could not start', String(error));
-    app.exit(1);
-  });
+}
+
+// A second Fuse would treat the first one's active runs as interrupted, so it hands over and leaves.
+if (app.requestSingleInstanceLock()) start();
+else app.exit();
+
+app.on('second-instance', () => {
+  const window = BrowserWindow.getAllWindows()[0];
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+// Agents, checks, and the Ollama that Fuse started must not outlive it.
+app.on('will-quit', (event) => {
+  if (!execution) return;
+  event.preventDefault();
+  const ending = Promise.allSettled([execution.shutdown(), stopOllama()]);
+  execution = null;
+  const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS));
+  void Promise.race([ending, timeout]).then(() => app.exit());
 });

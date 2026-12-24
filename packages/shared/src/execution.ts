@@ -101,6 +101,8 @@ export interface MissionExecution {
   plan: string | null;
   /** Null outside a git repository, before the first run, and after a merge or discard. */
   worktree: WorktreeInfo | null;
+  /** True when a build finished since the mission started or was last discarded. */
+  built: boolean;
   /** Null when the checks have not run. Empty when the workspace has no scripts to check with. */
   verifyResults: VerifyResult[] | null;
   /** True when every check passed and no file changed since. */

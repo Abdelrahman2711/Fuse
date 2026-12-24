@@ -8,3 +8,11 @@ export async function readGitBranch(directory: string): Promise<string | null> {
   // stdout comes first, and is empty on a detached HEAD.
   return output?.split('\n')[0]?.trim() || null;
 }
+
+/** Paths of the files git knows, relative to the directory. Empty outside a repository. */
+export async function listProjectFiles(directory: string, limit: number): Promise<string[]> {
+  const git = await findExecutable('git');
+  if (!git) return [];
+  const output = await runCommand(git, ['-C', directory, '-c', 'core.quotepath=false', 'ls-files'], 5000);
+  return (output ?? '').split('\n').filter(Boolean).slice(0, limit);
+}
