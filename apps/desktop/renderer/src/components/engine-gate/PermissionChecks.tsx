@@ -10,18 +10,18 @@ interface PermissionItem {
 const PERMISSION_ITEMS: readonly PermissionItem[] = [
   {
     key: 'allowWorkspaceRW',
-    label: 'Read and write files in this workspace',
-    description: 'Lets the agent inspect, create, and edit files inside this project folder',
+    label: 'Read and write files in this project',
+    description: 'Fuse reads, creates, and edits files inside the project folder only',
   },
   {
     key: 'allowGitWorktree',
     label: 'Create an isolated git worktree and branch',
-    description: 'Changes stay on their own branch until you merge. Without git, the agent works in the folder itself',
+    description: 'Changes stay on their own branch until you merge. Without git, Fuse works in the folder itself',
   },
   {
     key: 'allowTerminal',
-    label: 'Run terminal commands',
-    description: "Commands run with your user rights. Fuse also runs the project's own checks",
+    label: "Run the project's own commands",
+    description: 'Installs its packages and runs its typecheck, build, and test scripts, with your user rights',
   },
 ];
 

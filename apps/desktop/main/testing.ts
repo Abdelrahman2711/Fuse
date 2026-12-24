@@ -9,7 +9,7 @@ export const ALL_ALLOWED: EnginePermissions = { allowWorkspaceRW: true, allowGit
 export const turnOf = (spec: MissionSpec): MentorTurn => ({ spec, markdown: renderMissionSpec(spec), messages: [] });
 
 export function addMission(store: Store, workspacePath: string, title = 'Add done') {
-  return store.createMission(title, workspacePath, (missionId) =>
+  return store.createMission(workspacePath, (missionId) =>
     turnOf(createMissionSpec({ missionId, title, idea: 'Add a done file' })),
   );
 }

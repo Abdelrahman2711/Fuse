@@ -1,9 +1,10 @@
 /**
- * What can write a mission's code, or write the mentor's side of the conversation:
+ * What can write a mission's code. The app builds with `managed-api` only. The others have runners in agent-core
+ * that no part of the app starts:
  * - `mcp`: the user's own command-line agent, such as Claude Code
  * - `opencode`: the OpenCode CLI
  * - `local-brain`: a local model in Ollama
- * - `managed-api`: cloud models through Fuse's own key pool
+ * - `managed-api`: Fuse Agent, through the cloud proxy
  */
 export type BuildEngineType = 'mcp' | 'opencode' | 'local-brain' | 'managed-api';
 
@@ -25,10 +26,7 @@ export interface EnginePermissions {
   allowTerminal: boolean;
 }
 
-/**
- * The user's explicit approval of one engine for one mission. Without one, Fuse does not start that engine.
- * With all three permissions off, the engine may only talk: it gets no folder and no tools.
- */
+/** The user's explicit approval of one engine for one mission. Without one, nothing is built and no file is read. */
 export interface EnginePermissionGrant extends EnginePermissions {
   missionId: string;
   engine: BuildEngineType;
@@ -44,19 +42,5 @@ export interface BuildEngine {
 
 export interface GrantEnginePermissionInput {
   missionId: string;
-  config: EngineConfig;
   permissions: EnginePermissions;
-}
-
-export interface SetMentorEngineInput {
-  missionId: string;
-  /** Null goes back to guided questions, and withdraws the approval of the engine that was linked. */
-  config: EngineConfig | null;
-}
-
-/** Found by looking at PATH. Nothing is started. */
-export interface OpenCodeStatus {
-  installed: boolean;
-  /** Absolute path of the command, or null when it is not on PATH. */
-  path: string | null;
 }

@@ -347,18 +347,28 @@ test('a slow answer starts with spaces and ends as valid JSON', async () => {
     });
   const ask = (proxy: ReturnType<typeof build>) =>
     proxy.fetch(new Request('https://proxy.test/v1/chat', { method: 'POST', body: JSON.stringify(hi) }), { FUSE_KEY_POOL_JSON: '{"groq":["k"]}' });
-  const later = async (reply: Reply) => {
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    return reply;
+  /** Lets the provider answer only after two spaces have arrived, so the test does not depend on the clock. */
+  const readSlowly = async (reply: Reply) => {
+    let answerNow: (reply: Reply) => void = () => {};
+    const provider = new Promise<Reply>((resolve) => {
+      answerNow = resolve;
+    });
+    const answer = await ask(build(() => provider));
+    let text = '';
+    for await (const chunk of answer.body ?? []) {
+      text += new TextDecoder().decode(chunk);
+      if (text.length >= 2) answerNow(reply);
+    }
+    return { status: answer.status, text };
   };
 
-  const text = await (await ask(build(() => later('Hey')))).text();
+  const { text } = await readSlowly('Hey');
   assert.match(text, /^ {2,}\{/);
   assert.equal(JSON.parse(text).reply, 'Hey');
 
-  const failed = await ask(build(() => later(503)));
+  const failed = await readSlowly(503);
   assert.equal(failed.status, 200);
-  assert.match((await failed.json()).error, /very busy/);
+  assert.match(JSON.parse(failed.text).error, /very busy/);
 });
 
 test('a provider that does not answer in time is passed over', async () => {

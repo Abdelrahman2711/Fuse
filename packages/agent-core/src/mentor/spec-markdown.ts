@@ -1,4 +1,4 @@
-import { checkpointNumber, type MissionSpec, SPEC_CHECKPOINTS } from '@fuse/shared';
+import { checkpointNumber, type MissionSpec, SPEC_CHECKPOINTS, type SpecCheckpointId, specProgress } from '@fuse/shared';
 
 /**
  * User text on one line. It cannot start a heading, a list, or a code fence, and it cannot open or
@@ -13,7 +13,7 @@ const inline = (text: string): string =>
 
 const bullets = (items: string[]): string => items.map((item) => `- ${inline(item)}`).join('\n');
 
-function renderCheckpoint(spec: MissionSpec, id: MissionSpec['currentCheckpoint']): string {
+function renderCheckpoint(spec: MissionSpec, id: SpecCheckpointId): string {
   const { decisions, completedAt } = spec.checkpoints[id];
   const parts = [completedAt === null && 'Open', decisions.length > 0 && bullets(decisions)];
   if (id === 'scope') {
@@ -41,7 +41,7 @@ function renderCheckpoint(spec: MissionSpec, id: MissionSpec['currentCheckpoint'
 export function renderMissionSpec(spec: MissionSpec): string {
   const status =
     spec.lockedAt === null
-      ? `Draft. Checkpoint ${checkpointNumber(spec.currentCheckpoint)} of ${SPEC_CHECKPOINTS.length}`
+      ? `Draft. ${specProgress(spec).completedCheckpoints.length} of ${SPEC_CHECKPOINTS.length} points settled`
       : `Locked ${new Date(spec.lockedAt).toISOString()}`;
   const idea = spec.idea
     .split(/\n\s*\n/)
@@ -51,5 +51,5 @@ export function renderMissionSpec(spec: MissionSpec): string {
   const sections = SPEC_CHECKPOINTS.map(({ id, title }) =>
     `## ${checkpointNumber(id)}. ${title}\n\n${renderCheckpoint(spec, id)}`.trimEnd(),
   );
-  return `${[`# ${inline(spec.title)}`, status, `## Idea\n\n${idea}`, ...sections].join('\n\n')}\n`;
+  return `${[`# ${inline(spec.title)}`, status, `## Idea\n\n${idea || 'Open'}`, ...sections].join('\n\n')}\n`;
 }

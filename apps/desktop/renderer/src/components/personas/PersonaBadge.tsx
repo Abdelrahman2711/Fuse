@@ -34,7 +34,7 @@ export function PersonaBadge({ persona, working, progress }: PersonaBadgeProps) 
                 {done} / {total}
               </span>
               <span className="sr-only">
-                {done} of {total} {total === 1 ? 'decision' : 'decisions'} made
+                {done} of {total} points settled
               </span>
             </span>
           )}

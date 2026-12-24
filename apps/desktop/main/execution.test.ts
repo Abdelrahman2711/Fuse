@@ -4,25 +4,23 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import type { AgentRunner, RunRequest, RunResult } from '@fuse/agent-core';
+import type { AskPersona, PersonaRequest, RunRequest, RunResult } from '@fuse/agent-core';
 import {
   type AgentStreamEvent,
   type AgentStreamEventType,
-  type EngineConfig,
   LIFECYCLE_STAGES,
   STAGE_LOCKED,
   stageBlocker,
 } from '@fuse/shared';
 import { openStore } from './db/index.ts';
-import { TALK_ONLY } from './engines.ts';
 import { createExecution } from './execution.ts';
-import type { PlanRequest } from './managed-api.ts';
-import { createManagedApiStore } from './managed-api-store.ts';
 import { addMission, ALL_ALLOWED, lockSpecOf } from './testing.ts';
 
 type Script = (request: RunRequest, say: (type: AgentStreamEventType, content: string) => void) => Promise<RunResult>;
 
-/** A mission in a throwaway folder, with an agent that does what `script` says. */
+const answerOf = (reply: string, buildPlan: string | null = null) => ({ reply, buildPlan, specUpdate: null });
+
+/** A mission in a throwaway folder, with a builder that does what `script` says and personas that say what `ask` says. */
 function setup(t: TestContext, { git: useGit = true, scripts = { test: 'node check.mjs' } as object } = {}) {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'fuse-exec-')));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
@@ -46,36 +44,37 @@ function setup(t: TestContext, { git: useGit = true, scripts = { test: 'node che
   const prompts: string[] = [];
   let script: Script = async () => ({ status: 'succeeded', text: '' });
   const waiting: (() => void)[] = [];
-  /** Every engine Fuse asked for. It must stay empty until the user has approved one. */
-  const started: string[] = [];
-  let planner: (request: PlanRequest) => Promise<string> = () => assert.fail('Only the managed API needs a plan.');
+  /** Everything that was asked of a persona. It must stay empty until the user has allowed the build. */
+  const asked: PersonaRequest[] = [];
+  let ask: AskPersona = async () => answerOf('On it.', '1. Add done.txt');
   const execution = createExecution({
     store,
-    planOrder: (request) => planner(request),
+    ask(request) {
+      asked.push(request);
+      return ask(request);
+    },
     send(event) {
       sent.push(event);
       if (event.type === 'done' || event.type === 'error') waiting.shift()?.();
     },
-    createRunner: async (config): Promise<AgentRunner> => {
-      started.push(config.engine);
-      return {
-        id: 'claude',
-        preflight: async () => null,
-        async run(request) {
-          prompts.push(request.prompt);
-          const say = (type: AgentStreamEventType, content: string) =>
-            request.emit({ missionId: request.missionId, runId: request.runId, runnerId: 'claude', type, content, timestamp: 1 });
-          const result = await script(request, say);
-          say(
-            result.status === 'failed' ? 'error' : 'done',
-            { succeeded: '', failed: 'It broke', cancelled: 'Stopped' }[result.status],
-          );
-          return result;
-        },
-      };
+    runner: {
+      id: 'managed-api',
+      preflight: async () => null,
+      async run(request) {
+        prompts.push(request.prompt);
+        const say = (type: AgentStreamEventType, content: string) =>
+          request.emit({ missionId: request.missionId, runId: request.runId, runnerId: 'managed-api', type, content, timestamp: 1 });
+        const result = await script(request, say);
+        say(
+          result.status === 'failed' ? 'error' : 'done',
+          { succeeded: '', failed: 'It broke', cancelled: 'Stopped' }[result.status],
+        );
+        return result;
+      },
     },
   });
-  const order = (text: string) => execution.sendOrder({ missionId: mission.id, order: text });
+  const order = (text: string, startsBuild = false) => execution.sendOrder({ missionId: mission.id, order: text, startsBuild });
+  const tell = (text: string) => execution.sendMessage({ missionId: mission.id, text });
   /** Sends an order and waits until the page hears that its run ended. */
   async function run(text: string, next: Script) {
     script = next;
@@ -85,8 +84,8 @@ function setup(t: TestContext, { git: useGit = true, scripts = { test: 'node che
     return result;
   }
   const grant = (permissions = ALL_ALLOWED) =>
-    execution.grantEngine({ missionId: mission.id, config: { engine: 'mcp', command: 'node' }, permissions });
-  /** Takes the mission to Build, as the user does: a locked spec, then an approved engine. */
+    execution.grantEngine({ missionId: mission.id, permissions });
+  /** Takes the mission to Build, as the user does: a locked spec, then the permission. */
   async function approve() {
     lockSpecOf(store, mission.id);
     await grant();
@@ -104,101 +103,148 @@ function setup(t: TestContext, { git: useGit = true, scripts = { test: 'node che
       return { status: 'succeeded', text: 'Built' };
     });
   const use = (next: Script) => (script = next);
-  const planWith = (next: typeof planner) => (planner = next);
-  return { dir, git, store, id: mission.id, execution, sent, prompts, started, order, run, grant, approve, build, use, untilStopped, planWith };
+  const answerWith = (next: AskPersona) => (ask = next);
+  /** A persona that writes until it is stopped. Resolves once it has started. */
+  const neverAnswer = () =>
+    new Promise<void>((resolve) =>
+      answerWith(({ signal }) => {
+        resolve();
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      }),
+    );
+  /** The timeline without ids and times. */
+  const said = () =>
+    store.listMissionEvents(mission.id).flatMap((event) =>
+      event.kind === 'message' ? [event.text] : event.kind === 'reply' ? [`${event.persona}: ${event.text}`] : [],
+    );
+  return {
+    dir, git, store, id: mission.id, execution, sent, prompts, asked, order, tell, run, grant, approve, build, use, untilStopped,
+    answerWith, neverAnswer, said,
+  };
 }
 
-test('nothing runs and no project is read before the spec is locked and the user approves an engine', async (t) => {
-  const { dir, git, id, store, execution, started, order, grant } = setup(t);
+test('nothing is sent, built, or read before the spec is locked and the user allows the build', async (t) => {
+  const { dir, git, id, store, execution, asked, prompts, order, tell, grant } = setup(t);
   const nothingHappened = () => {
-    assert.deepEqual(started, []);
+    assert.deepEqual([asked, prompts], [[], []]);
     assert.equal(existsSync(join(dir, '.fuse-worktrees')), false);
     assert.equal(git('branch', '--format=%(refname:short)'), 'main');
   };
   await assert.rejects(order('Build it'), /Lock the spec first/);
   await assert.rejects(grant(), /Lock the spec first/);
   lockSpecOf(store, id);
-  await assert.rejects(order('Build it'), /Choose a build engine/);
-  await assert.rejects(execution.createWorktree(id), /Choose a build engine/);
-  await assert.rejects(execution.runVerify(id), /Choose a build engine/);
-  await assert.rejects(execution.commitAndMerge(id, 'x'), /Choose a build engine/);
-  await assert.rejects(execution.updateStage(id, 'build'), /Choose a build engine first/);
+  await assert.rejects(order('Build it', true), /Allow the build first/);
+  await assert.rejects(tell('hi'), /Move the mission to Verify first/);
+  await assert.rejects(execution.createWorktree(id), /Allow the build first/);
+  await assert.rejects(execution.runVerify(id), /Allow the build first/);
+  await assert.rejects(execution.commitAndMerge(id, 'x'), /Allow the build first/);
+  await assert.rejects(execution.updateStage(id, 'build'), /Allow the build first/);
   assert.equal(store.isWorkspaceApproved(dir), false);
   nothingHappened();
 
   for (const missing of ['allowWorkspaceRW', 'allowGitWorktree', 'allowTerminal'] as const) {
     await assert.rejects(grant({ ...ALL_ALLOWED, [missing]: false }), /all three permissions/);
   }
-  const refused = (config: EngineConfig) => execution.grantEngine({ missionId: id, config, permissions: ALL_ALLOWED });
-  await assert.rejects(refused({ engine: 'managed-api' }), /no active key/);
-  await assert.rejects(refused({ engine: 'mcp', command: 'surely-not-installed-anywhere' }), /not on PATH/);
-  assert.equal(store.getEngine(id, 'build'), null);
+  assert.equal(store.getEngine(id), null);
 
   const mission = await grant();
   assert.equal(mission.stage, 'build');
   const { buildEngine } = await execution.getExecution(id);
-  assert.deepEqual(buildEngine?.config, { engine: 'mcp', command: 'node' });
-  assert.deepEqual({ ...buildEngine?.grant, grantedAt: 0 }, { missionId: id, engine: 'mcp', ...ALL_ALLOWED, grantedAt: 0 });
+  assert.deepEqual(buildEngine?.config, { engine: 'managed-api' });
+  assert.deepEqual({ ...buildEngine?.grant, grantedAt: 0 }, { missionId: id, engine: 'managed-api', ...ALL_ALLOWED, grantedAt: 0 });
   assert.equal(store.isWorkspaceApproved(dir), true);
   nothingHappened();
 });
 
-test('the managed API opens with its first key, and the Director plans its orders', async (t) => {
-  const { store, id, execution, prompts, run, order, build, planWith } = setup(t);
-  lockSpecOf(store, id);
-  const approve = () => execution.grantEngine({ missionId: id, config: { engine: 'managed-api' }, permissions: ALL_ALLOWED });
-  await assert.rejects(approve(), /no active key/);
-  const cipher = { encrypt: (text: string) => Buffer.from(text), decrypt: (data: Buffer) => data.toString() };
-  const vault = createManagedApiStore(store.db, cipher);
-  vault.importKeys({ provider: 'groq', rawKeys: [`gsk_${'x'.repeat(40)}`], accountId: null });
-  assert.equal((await approve()).stage, 'build');
+test('small talk in Build gets a reply and builds nothing, and a request for work starts a build with the plan', async (t) => {
+  const { git, store, id, prompts, asked, order, approve, run, answerWith, said } = setup(t);
+  await approve();
+  answerWith(async () => answerOf('Hey. Shall I start with the first milestone?'));
+  assert.deepEqual(await order('hi'), { dispatched: false, reply: 'Hey. Shall I start with the first milestone?' });
+  assert.deepEqual([prompts, store.listRuns(id), store.getWorktree(id)], [[], [], null]);
+  assert.equal(git('branch', '--format=%(refname:short)'), 'main');
+  assert.deepEqual(said(), ['hi', 'agent: Hey. Shall I start with the first milestone?']);
+  const [first] = asked;
+  assert.deepEqual([first?.persona, first?.taskType, first?.sessionState?.stage], ['agent', 'direct', 'build']);
+  assert.ok(first?.sessionState?.files.includes('check.mjs'));
 
-  let asked = '';
-  planWith(async ({ missionId, prompt }) => {
-    asked = `${missionId} ${prompt}`;
-    return '1. Add done.txt';
-  });
-  await build();
-  assert.ok(asked.startsWith(id) && asked.includes('Build it'));
-  assert.match(prompts[0] ?? '', /## Plan\n[\s\S]*1\. Add done\.txt/);
-
-  planWith(() => Promise.reject(new Error('No model answers.')));
-  await run('Go on', async () => ({ status: 'succeeded', text: '' }));
-  assert.doesNotMatch(prompts[1] ?? 'none', /## Plan/, 'an order without a plan still goes out');
-
-  const planning = new Promise<void>((resolve) =>
-    planWith(({ signal }) => {
-      resolve();
-      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-    }),
+  answerWith(async () => answerOf('I will add the file.', '1. Add done.txt'));
+  const result = await run('yes please', async () => ({ status: 'succeeded', text: '' }));
+  assert.deepEqual(
+    asked[1]?.messages.map(({ role, content }) => `${role}: ${content}`),
+    ['user: hi', 'assistant: Hey. Shall I start with the first milestone?', 'user: yes please'],
   );
-  const sending = assert.rejects(order('Once more'), /cancelled/);
-  await planning;
-  assert.deepEqual(await execution.deleteMission(id), [], 'a plan in progress does not keep a mission alive');
-  await sending;
+  assert.match(prompts[0] ?? '', /## Plan\n[\s\S]*1\. Add done\.txt/);
+  assert.equal(result.dispatched && result.dispatch.summary, 'I will add the file.', 'the user reads what the persona said');
+
+  answerWith(async () => Promise.reject(new Error('Fuse is busy.')));
+  await assert.rejects(order('And now?'), /^Error: Fuse is busy\.$/);
+  assert.equal(said().includes('And now?'), false, 'a message without a reply is not kept');
+});
+
+test('the Start build button builds in any case, with or without a plan', async (t) => {
+  const { id, store, prompts, sent, order, approve, answerWith } = setup(t);
+  await approve();
+  const ended = () => sent.filter(({ type }) => type === 'done').length;
+  const build = async () => {
+    const before = ended();
+    assert.ok((await order('Build milestone 1', true)).dispatched);
+    while (ended() === before) await new Promise((resolve) => setImmediate(resolve));
+  };
+  answerWith(async () => answerOf('Sure.'));
+  await build();
+  answerWith(async () => Promise.reject(new Error('Fuse is busy.')));
+  await build();
   assert.equal(prompts.length, 2);
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /## Plan/);
+  const dispatch = store.listMissionEvents(id).findLast((event) => event.kind === 'order')?.dispatch;
+  assert.match(dispatch?.summary ?? '', /^Builds milestone 1/);
+});
+
+test('a reply can be stopped, blocks a second message, and does not keep a mission alive', async (t) => {
+  const { id, execution, prompts, order, approve, neverAnswer, said } = setup(t);
+  await approve();
+  let asking = neverAnswer();
+  const stopped = assert.rejects(order('Build it', true), /cancelled/);
+  await asking;
+  await assert.rejects(order('Again'), /Wait until the reply is here/);
+  await execution.cancelReply(id);
+  await stopped;
+  assert.deepEqual(said(), []);
+
+  asking = neverAnswer();
+  const deleted = assert.rejects(order('Once more'), /cancelled/);
+  await asking;
+  assert.deepEqual(await execution.deleteMission(id), []);
+  await deleted;
+  assert.deepEqual(prompts, []);
+});
+
+test('Fuse Bot hears about the checks in Verify, and answers without running anything', async (t) => {
+  const { id, execution, prompts, asked, tell, approve, build, answerWith, said } = setup(t);
+  await approve();
+  await build('other.txt');
+  await execution.updateStage(id, 'verify');
+  await execution.runVerify(id);
+  answerWith(async () => answerOf('One check failed. done.txt is missing.'));
+  await tell('What went wrong?');
+  const last = asked.at(-1);
+  assert.deepEqual([last?.persona, last?.taskType, last?.sessionState?.checks[0]?.passed], ['bot', 'verify', false]);
+  assert.deepEqual(last?.sessionState?.changedFiles, ['other.txt']);
+  assert.deepEqual(said().slice(-2), ['What went wrong?', 'bot: One check failed. done.txt is missing.']);
+  assert.equal(prompts.length, 1);
 });
 
 test('an approval of one mission does not cover another', async (t) => {
-  const { dir, id, store, execution, started, approve } = setup(t);
+  const { dir, id, store, execution, asked, approve } = setup(t);
   await approve();
   const other = addMission(store, dir, 'Other');
   lockSpecOf(store, other.id);
-  await assert.rejects(execution.sendOrder({ missionId: other.id, order: 'x' }), /Choose a build engine/);
-  await assert.rejects(execution.runVerify(other.id), /Choose a build engine/);
-  assert.equal(store.getEngine(other.id, 'build'), null);
-  assert.notEqual(store.getEngine(id, 'build'), null);
-  assert.deepEqual(started, []);
-});
-
-test('an engine that only the mentor may use cannot build', async (t) => {
-  const { id, store, execution, started, order } = setup(t);
-  lockSpecOf(store, id);
-  store.grantEngine(id, 'mentor', { engine: 'mcp', command: 'claude' }, TALK_ONLY);
-  await assert.rejects(order('Build it'), /Choose a build engine/);
-  await assert.rejects(execution.updateStage(id, 'build'), /Choose a build engine first/);
-  assert.equal(store.getMission(id).stage, 'spec');
-  assert.deepEqual(started, []);
+  await assert.rejects(execution.sendOrder({ missionId: other.id, order: 'x', startsBuild: true }), /Allow the build first/);
+  await assert.rejects(execution.runVerify(other.id), /Allow the build first/);
+  assert.equal(store.getEngine(other.id), null);
+  assert.notEqual(store.getEngine(id), null);
+  assert.deepEqual(asked, []);
 });
 
 test('a mission goes from an approved engine to a merged change, and every gate holds until its work is done', async (t) => {
@@ -285,13 +331,13 @@ test('one run per mission, and stopping it frees the mission', async (t) => {
   use(untilStopped);
   const first = await order('Build it');
   assert.ok(first.dispatched);
-  assert.equal(execution.missionOf('claude'), id);
   await assert.rejects(order('Again'), /Wait until the run ends/);
   await assert.rejects(grant(), /Wait until the run ends/);
   await assert.rejects(execution.updateStage(id, 'verify'), /Stop the run first/);
   await execution.cancelRun(first.run.id);
-  assert.equal(execution.missionOf('claude'), null);
   assert.equal((await execution.getExecution(id)).runs[0]?.status, 'cancelled');
+  use(async () => ({ status: 'succeeded', text: '' }));
+  assert.ok((await order('Again')).dispatched);
 });
 
 test('a discard deletes the work, stays in build with the same engine, and needs a new build', async (t) => {
@@ -352,12 +398,11 @@ test('deleting a mission stops its agent and leaves no worktree, branch, or reco
   const other = addMission(store, dir, 'Other');
 
   assert.deepEqual((await execution.deleteMission(id)).map((mission) => mission.id), [other.id]);
-  assert.equal(execution.missionOf('claude'), null);
   assert.equal(existsSync(worktreePath), false);
   assert.equal(git('branch', '--format=%(refname:short)'), 'main');
   assert.equal(git('status', '--porcelain'), '');
   assert.deepEqual([store.listRuns(id), store.listRunEvents(id), store.listMissionEvents(id)], [[], [], []]);
-  assert.deepEqual([store.getSpec(id), store.getEngine(id, 'build'), store.listMentorMessages(id)], [null, null, []]);
+  assert.deepEqual([store.getSpec(id), store.getEngine(id), store.listMentorMessages(id)], [null, null, []]);
   await assert.rejects(execution.deleteMission(id), /does not exist/);
 });
 
@@ -380,7 +425,6 @@ test('deleting a workspace forgets its missions and touches nothing in the folde
   await order('Again');
 
   await execution.deleteWorkspace(dir);
-  assert.equal(execution.missionOf('claude'), null);
   assert.deepEqual([store.listWorkspaces(), store.listMissions(), store.listRuns(id)], [[], [], []]);
   assert.equal(existsSync(join(worktreePath, 'done.txt')), true);
   assert.equal(git('status', '--porcelain'), '');

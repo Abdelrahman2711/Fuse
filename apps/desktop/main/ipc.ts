@@ -1,38 +1,22 @@
+import { createManagedRunner, createProxyClient, readGitBranch, scanHardware } from '@fuse/agent-core';
 import {
-  findExecutable,
-  getLocalEngineStatus,
-  listAgents,
-  readGitBranch,
-  scanHardware,
-  startOllama,
-  stopOllama,
-} from '@fuse/agent-core';
-import {
-  type EngineConfig,
+  DEFAULT_PERSONAS,
   type FuseAuthInvokeApi,
   type FuseInvokeApi,
-  type FuseManagedInvokeApi,
   type FusePersonasApi,
   type HardwareProfile,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
-  IPC_KEY_UPDATE_CHANNEL,
-  IPC_MANAGED_API_CHANNELS,
   IPC_PERSONA_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
-  MISSION_MESSAGE_MAX_LENGTH,
 } from '@fuse/shared';
-import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions, safeStorage } from 'electron';
+import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
-import { createEngineRunner } from './engines.ts';
 import { createExecution } from './execution.ts';
-import { createManagedApi } from './managed-api.ts';
-import { createManagedApiStore } from './managed-api-store.ts';
 import { createMentor } from './mentor.ts';
 import { createPersonas } from './personas.ts';
-import { createAuthHandlers, systemCipher } from './sign-in.ts';
-import { requireText } from './text.ts';
+import { createAuthHandlers } from './sign-in.ts';
 
 /** Registers one handler per method. The two maps have the same keys, which the compiler checks. */
 function handleAll<Api extends object>(channels: Record<keyof Api, string>, handlers: Api): void {
@@ -42,15 +26,12 @@ function handleAll<Api extends object>(channels: Record<keyof Api, string>, hand
   }
 }
 
-/** On Linux without a keyring, Electron "encrypts" with a password that is the same everywhere. That is no vault. */
-const hasKeyring = () => process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text';
-
 function sendToPage(channel: string, payload: object): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
 }
 
 export interface Services {
-  /** Ends every agent, check, and reply. Call it before Fuse quits. */
+  /** Ends every build, check, and reply. Call it before Fuse quits. */
   shutdown(): Promise<void>;
 }
 
@@ -77,21 +58,22 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
     return scan;
   }
 
-  const engineStatus = async () => getLocalEngineStatus(await (scan ?? rescan()));
-
-  const managedApi = createManagedApi(createManagedApiStore(store.db, hasKeyring() ? systemCipher() : null), (update) =>
-    sendToPage(IPC_KEY_UPDATE_CHANNEL, update),
-  );
-  const createRunner = (config: EngineConfig) => createEngineRunner(config, engineStatus, managedApi.provider);
-  const mentor = createMentor({ store, createRunner });
+  const ask = createProxyClient({
+    // The variable of the shell wins, so that a build can be pointed at a proxy on this PC.
+    url: process.env.FUSE_PROXY_URL ?? import.meta.env.VITE_FUSE_PROXY_URL ?? '',
+    clientId: store.getClientId(),
+    personaName: (id) => store.listPersonaNames().get(id) ?? DEFAULT_PERSONAS[id].defaultName,
+    onUsage: store.addTokenUsage,
+  });
+  const mentor = createMentor({ store, ask });
   const execution = createExecution({
     store,
-    createRunner,
-    planOrder: managedApi.planOrder,
+    ask,
+    runner: createManagedRunner(ask),
     send: (event) => sendToPage(IPC_RUN_EVENT_CHANNEL, event),
   });
 
-  /** Reading the branch runs git in the folder, so it waits until the user has approved an engine there. */
+  /** Reading the branch runs git in the folder, so it waits until the user has allowed a build there. */
   async function withBranch(workspace: StoredWorkspace) {
     return { ...workspace, branch: store.isWorkspaceApproved(workspace.path) ? await readGitBranch(workspace.path) : null };
   }
@@ -100,17 +82,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
 
   const handlers: FuseInvokeApi = {
     scanHardware: rescan,
-    getLocalEngineStatus: engineStatus,
-    startLocalBrain: async () => {
-      await startOllama();
-      return engineStatus();
-    },
-    stopLocalBrain: async () => {
-      if (execution.missionOf('local-brain')) throw new Error('Stop the Local Brain run first.');
-      if (mentor.isAnswering('local-brain')) throw new Error('Wait until the mentor has answered.');
-      await stopOllama();
-      return engineStatus();
-    },
+    getTokenUsage: async () => store.getTokenUsage(),
     listWorkspaces,
     addWorkspace: async () => {
       const options: OpenDialogOptions = { title: 'Add workspace', properties: ['openDirectory'] };
@@ -130,15 +102,11 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
     startMentor: mentor.start,
     getMentorSession: mentor.getSession,
     sendMentorMessage: mentor.send,
-    cancelMentorTurn: mentor.cancel,
-    setMentorEngine: mentor.setEngine,
+    cancelReply: async (missionId) => {
+      await Promise.all([mentor.cancel(missionId), missionId !== null && execution.cancelReply(missionId)]);
+    },
     lockSpec: mentor.lockSpec,
     grantEnginePermission: execution.grantEngine,
-    // Only looks at PATH. OpenCode is not started to find out.
-    checkOpenCode: async () => {
-      const path = await findExecutable('opencode');
-      return { installed: path !== null, path };
-    },
     sendDirectorOrder: execution.sendOrder,
     deleteMission: async (missionId) => {
       await mentor.cancel(missionId);
@@ -149,11 +117,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
       return execution.updateStage(missionId, stage);
     },
     listMissionEvents: async (missionId) => store.listMissionEvents(missionId),
-    postMissionMessage: async ({ missionId, text }) =>
-      store.postMissionMessage({
-        missionId,
-        text: requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH),
-      }),
+    sendMissionMessage: execution.sendMessage,
     getMissionExecution: execution.getExecution,
     cancelRun: execution.cancelRun,
     createWorktree: execution.createWorktree,
@@ -161,11 +125,6 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
     commitAndMerge: execution.commitAndMerge,
     discardWorktree: execution.discardWorktree,
     runVerify: execution.runVerify,
-    listAgents: async () =>
-      (await listAgents(await engineStatus())).map((agent) => {
-        const missionId = execution.missionOf(agent.provider);
-        return missionId ? { ...agent, status: 'running', missionId } : agent;
-      }),
     controlWindow: async (action) => {
       const window = BrowserWindow.getAllWindows()[0];
       if (action === 'minimize') window?.minimize();
@@ -177,7 +136,6 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
   };
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
-  handleAll<FuseManagedInvokeApi>(IPC_MANAGED_API_CHANNELS, managedApi.handlers);
   handleAll<FusePersonasApi>(IPC_PERSONA_CHANNELS, createPersonas(store));
   handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
   return {

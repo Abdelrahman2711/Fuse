@@ -2,7 +2,6 @@ import {
   type HardwareProfile,
   LIFECYCLE_STAGES,
   type LifecycleStage,
-  type LocalEngineStatus,
   type MissionSession,
   STAGE_LABELS,
   STAGE_LOCKED,
@@ -13,10 +12,10 @@ import {
 } from '@fuse/shared';
 import { TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { STAGE_DESCRIPTIONS, type StageState, describeEngine, shortGpuName, stageState } from '../lib/format.ts';
+import { STAGE_DESCRIPTIONS, type StageState, shortGpuName, stageState } from '../lib/format.ts';
 import { IS_MAC } from '../lib/platform.ts';
+import { TokenUsagePill } from './TokenUsage.tsx';
 import { WindowButtons } from './WindowButtons.tsx';
-import { TokenUsagePill } from './managed-api/TokenUsagePanel.tsx';
 
 function Breadcrumb({
   workspace,
@@ -126,16 +125,14 @@ function StagePill({
 function TelemetryPill({
   telemetry,
   hardware,
-  engine,
   failed,
 }: {
   telemetry: TelemetrySnapshot | null;
   hardware: HardwareProfile | null;
-  engine: LocalEngineStatus | null;
   failed: boolean;
 }) {
   const ramBytes = telemetry?.ramTotalBytes ?? hardware?.ram.totalBytes;
-  // The GPU that would run a model: the one with its own memory, if there is one.
+  // The one with its own memory, if there is one.
   const gpu = hardware?.gpus.find((candidate) => candidate.vramBytes !== null) ?? hardware?.gpus[0];
   const segments: { key: string; className?: string; content: ReactNode }[] = [];
 
@@ -160,16 +157,13 @@ function TelemetryPill({
       content: shortGpuName(gpu.name).replace(/^(Intel|AMD) /, ''),
     });
   }
-  if (engine && engine.engine !== 'none') {
-    segments.push({ key: 'engine', content: describeEngine(engine).name });
-  }
 
   return (
     <button
       type="button"
       popoverTarget="hardware-drawer"
-      aria-label="Hardware and Local Brain"
-      title="Hardware and Local Brain"
+      aria-label="Hardware"
+      title="Hardware"
       className="pill h-8 shrink-0 gap-2 px-3 font-mono whitespace-nowrap"
     >
       {failed && <TriangleAlert size={14} className="text-ink" />}
@@ -198,9 +192,8 @@ interface CanvasHeaderProps {
   onInspectStage: (stage: LifecycleStage | null) => void;
   telemetry: TelemetrySnapshot | null;
   hardware: HardwareProfile | null;
-  engine: LocalEngineStatus | null;
   hardwareFailed: boolean;
-  /** Null while there is no key and nothing to count. */
+  /** Null while there is nothing to count. */
   usage: TokenUsageSummary | null;
   onOpenUsage: () => void;
   onControlWindow: (action: WindowAction) => void;
@@ -215,7 +208,6 @@ export function CanvasHeader({
   onInspectStage,
   telemetry,
   hardware,
-  engine,
   hardwareFailed,
   usage,
   onOpenUsage,
@@ -234,12 +226,7 @@ export function CanvasHeader({
         <StagePill mission={mission} inspected={inspectedStage} onInspect={onInspectStage} />
         <div className="flex items-center justify-end gap-3">
           {usage && <TokenUsagePill usage={usage} onOpen={onOpenUsage} />}
-          <TelemetryPill
-            telemetry={telemetry}
-            hardware={hardware}
-            engine={engine}
-            failed={hardwareFailed}
-          />
+          <TelemetryPill telemetry={telemetry} hardware={hardware} failed={hardwareFailed} />
           {!IS_MAC && <WindowButtons onControl={onControlWindow} />}
         </div>
       </div>

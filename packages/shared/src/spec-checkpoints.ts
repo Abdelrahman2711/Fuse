@@ -1,4 +1,3 @@
-import type { BuildEngineType } from './engine.ts';
 import type { MissionSession } from './mission.ts';
 
 interface SpecCheckpoint {
@@ -10,7 +9,7 @@ interface SpecCheckpoint {
   goal: string;
 }
 
-/** The mentor conversation, in order. The mentor, the page, and the stage gates all read this list. */
+/** What a spec has to settle, in the order of the document. The conversation can take them in any order. */
 export const SPEC_CHECKPOINTS = [
   {
     id: 'problem',
@@ -99,7 +98,7 @@ export interface SpecMilestone {
 export interface MissionSpec {
   missionId: string;
   title: string;
-  /** The idea as the user typed it. */
+  /** The idea in one or two sentences. Empty until the Mentor knows it. */
   idea: string;
   checkpoints: Record<SpecCheckpointId, SpecCheckpointState>;
   /** The first open checkpoint. `review` once all others are done, and after the lock. */
@@ -134,32 +133,10 @@ export function isReadyToLock(spec: MissionSpec): boolean {
   );
 }
 
-/** What one mentor turn did to the spec. */
-export interface MentorTurnResult {
-  spec: MissionSpec;
-  /** The new spec as `MISSION_SPEC.md`. */
-  markdown: string;
-  /** The mentor's reaction to the user, and at most one question. */
-  reply: string;
-  /** The checkpoints this turn completed. Usually none or one. */
-  completed: SpecCheckpointId[];
-  /** Who wrote the reply: the linked engine, or Fuse's own guided questions. */
-  source: MentorSource;
-  /** Why the linked engine could not answer, so that the guided questions did. Null otherwise. */
-  fallbackReason: string | null;
-}
-
-export type MentorSource = BuildEngineType | 'guided';
-
 export interface MentorMessage {
   id: number;
   role: 'mentor' | 'user';
   text: string;
-  /** The checkpoint that was open when it was written. */
-  checkpointId: SpecCheckpointId;
-  /** Null for the user's own messages. */
-  source: MentorSource | null;
-  fallbackReason: string | null;
   /** Epoch milliseconds. */
   createdAt: number;
 }
@@ -169,17 +146,13 @@ export interface MentorSession {
   spec: MissionSpec;
   /** `MISSION_SPEC.md` as it stands now. */
   markdown: string;
-  /** Oldest first. The first one is the idea. */
+  /** Oldest first. The first one is from the user. */
   messages: MentorMessage[];
-  /** The engine the user linked to this conversation, or null for guided questions. */
-  engine: BuildEngineType | null;
 }
 
 export interface StartMentorInput {
-  /** 1 to `MISSION_TITLE_MAX_LENGTH` characters after trimming. */
-  title: string;
-  /** 1 to `MISSION_MESSAGE_MAX_LENGTH` characters after trimming. */
-  idea: string;
+  /** The first message: an idea, or just "hi". 1 to `MISSION_MESSAGE_MAX_LENGTH` characters after trimming. */
+  text: string;
   /** Must be the path of a known `Workspace`. */
   workspacePath: string;
 }

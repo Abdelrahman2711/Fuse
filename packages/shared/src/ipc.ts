@@ -1,6 +1,6 @@
 import type { FuseAuthApi, FuseAuthInvokeApi } from './auth.ts';
 import type { DirectorDispatchResult, SendDirectorOrderInput } from './director.ts';
-import type { GrantEnginePermissionInput, OpenCodeStatus, SetMentorEngineInput } from './engine.ts';
+import type { GrantEnginePermissionInput } from './engine.ts';
 import type {
   AgentStreamEvent,
   FileDiffSummary,
@@ -10,18 +10,16 @@ import type {
 } from './execution.ts';
 import type { FusePersonasApi } from './fuse-network.ts';
 import type { HardwareProfile } from './hardware.ts';
-import type { LocalEngineStatus } from './local-engine.ts';
-import type { FuseManagedApi, FuseManagedInvokeApi } from './managed-api.ts';
 import type {
-  AgentNode,
   MissionEvent,
   MissionSession,
-  PostMissionMessageInput,
+  SendMissionMessageInput,
   UpdateMissionStageInput,
   Workspace,
 } from './mission.ts';
 import type { MentorSession, SendMentorMessageInput, StartMentorInput } from './spec-checkpoints.ts';
 import type { TelemetrySnapshot } from './telemetry.ts';
+import type { TokenUsageSummary } from './token-usage.ts';
 
 export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
 
@@ -31,17 +29,12 @@ export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
  */
 export interface FuseIpcApi {
   auth: FuseAuthApi;
-  managedApi: FuseManagedApi;
   /** The three names the user knows Fuse by. */
   personas: FusePersonasApi;
 
   /** Runs a fresh scan. Can take a few seconds. */
   scanHardware(): Promise<HardwareProfile>;
-  getLocalEngineStatus(): Promise<LocalEngineStatus>;
-  /** Starts Ollama and resolves once its server answers. Does nothing when it already runs. */
-  startLocalBrain(): Promise<LocalEngineStatus>;
-  /** Stops the Ollama that Fuse started. Rejects when something else started it. */
-  stopLocalBrain(): Promise<LocalEngineStatus>;
+  getTokenUsage(): Promise<TokenUsageSummary>;
 
   /** Most recently used first. */
   listWorkspaces(): Promise<Workspace[]>;
@@ -55,31 +48,34 @@ export interface FuseIpcApi {
 
   /** Most recently updated first. */
   listMissions(): Promise<MissionSession[]>;
-  /** Creates a mission in the `plan` stage from an idea. The mentor's first question is already in the answer. */
+  /**
+   * Sends the first message to the Mentor, and creates a mission in the `plan` stage once it has answered.
+   * Creates nothing when it rejects.
+   */
   startMentor(input: StartMentorInput): Promise<MentorSession>;
   /** Starts the conversation first for a mission from before Fuse had specs. */
   getMentorSession(missionId: string): Promise<MentorSession>;
   /**
-   * Answers the mentor. Resolves with the mentor's reply and the updated spec, and moves the mission to
-   * `spec` after checkpoint 5. Rejects after the lock, and when the turn is cancelled: the message is then not kept.
+   * Resolves with the Mentor's reply and the updated spec, and moves the mission to `spec` once the checkpoints
+   * of `plan` are done. Rejects after the lock, and when no reply comes: the message is then not kept.
    */
   sendMentorMessage(input: SendMentorMessageInput): Promise<MentorSession>;
-  /** Stops the engine that writes the mentor's reply. Does nothing when none does. */
-  cancelMentorTurn(missionId: string): Promise<void>;
-  /** The user's explicit choice of who writes the mentor's side. The engine gets no folder and no tools. */
-  setMentorEngine(input: SetMentorEngineInput): Promise<MentorSession>;
+  /**
+   * Stops the reply that a persona is writing in the mission, whose request then rejects. Does nothing when there
+   * is none. Null stands for the conversation that has no mission yet.
+   */
+  cancelReply(missionId: string | null): Promise<void>;
   /** Locks the spec for good. Rejects before checkpoint 11. */
   lockSpec(missionId: string): Promise<MentorSession>;
 
   /**
-   * Stores the user's approval of a build engine, which replaces the one before it, and opens `build`.
-   * Rejects before the spec is locked, and when a permission that a build needs is off.
+   * Stores the user's permission to build, and opens `build`. Rejects before the spec is locked, and when a
+   * permission that a build needs is off.
    */
   grantEnginePermission(input: GrantEnginePermissionInput): Promise<MissionSession>;
-  checkOpenCode(): Promise<OpenCodeStatus>;
   /**
-   * Turns an order in plain English into a prompt for the approved engine, starts it, and records both.
-   * Only in `build`, and one run per mission at a time. Creates the mission's worktree first when it has none.
+   * Talks to Fuse Agent, in `build` only. When the message asks for work, this turns it into a prompt, starts the
+   * run, and records both. One run per mission at a time. Creates the mission's worktree when it has none.
    */
   sendDirectorOrder(input: SendDirectorOrderInput): Promise<DirectorDispatchResult>;
 
@@ -89,8 +85,8 @@ export interface FuseIpcApi {
   updateMissionStage(input: UpdateMissionStageInput): Promise<MissionSession>;
   /** Oldest first. */
   listMissionEvents(missionId: string): Promise<MissionEvent[]>;
-  /** Records a note in the mission timeline. It starts no run. */
-  postMissionMessage(input: PostMissionMessageInput): Promise<MissionEvent>;
+  /** Talks to Fuse Bot, in `verify` and `ship` only. Resolves once the message and the reply are on record. */
+  sendMissionMessage(input: SendMissionMessageInput): Promise<void>;
 
   getMissionExecution(missionId: string): Promise<MissionExecution>;
 
@@ -100,7 +96,7 @@ export interface FuseIpcApi {
   onRunEvent(listener: (event: AgentStreamEvent) => void): () => void;
 
   /**
-   * Returns the mission's worktree, creating it and its branch when there is none. Needs an approved engine.
+   * Returns the mission's worktree, creating it and its branch when there is none. Needs the permission to build.
    * Null when the workspace is not a git repository with a commit. Runs then work in the folder itself.
    */
   createWorktree(missionId: string): Promise<WorktreeInfo | null>;
@@ -117,8 +113,6 @@ export interface FuseIpcApi {
   /** Runs the workspace's typecheck, build, and test scripts. Can take minutes. */
   runVerify(missionId: string): Promise<VerifyResult[]>;
 
-  listAgents(): Promise<AgentNode[]>;
-
   /** For the window buttons the page draws on Windows and Linux. macOS keeps its own. */
   controlWindow(action: WindowAction): Promise<void>;
 
@@ -127,13 +121,11 @@ export interface FuseIpcApi {
 }
 
 /** The request/response half of the contract. The main process must implement every one. */
-export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'managedApi' | 'personas' | 'onTelemetry' | 'onRunEvent'>;
+export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'personas' | 'onTelemetry' | 'onRunEvent'>;
 
 export const IPC_INVOKE_CHANNELS = {
   scanHardware: 'hardware:scan',
-  getLocalEngineStatus: 'localBrain:status',
-  startLocalBrain: 'localBrain:start',
-  stopLocalBrain: 'localBrain:stop',
+  getTokenUsage: 'usage:summary',
   listWorkspaces: 'workspaces:list',
   addWorkspace: 'workspaces:add',
   deleteWorkspace: 'workspaces:delete',
@@ -141,16 +133,14 @@ export const IPC_INVOKE_CHANNELS = {
   startMentor: 'mentor:start',
   getMentorSession: 'mentor:session',
   sendMentorMessage: 'mentor:send',
-  cancelMentorTurn: 'mentor:cancel',
-  setMentorEngine: 'mentor:setEngine',
+  cancelReply: 'personas:cancelReply',
   lockSpec: 'spec:lock',
   grantEnginePermission: 'engine:grantPermission',
-  checkOpenCode: 'engine:checkOpenCode',
   sendDirectorOrder: 'director:sendOrder',
   deleteMission: 'missions:delete',
   updateMissionStage: 'missions:updateStage',
   listMissionEvents: 'missions:listEvents',
-  postMissionMessage: 'missions:postMessage',
+  sendMissionMessage: 'missions:sendMessage',
   getMissionExecution: 'missions:execution',
   cancelRun: 'runs:cancel',
   createWorktree: 'git:createWorktree',
@@ -158,7 +148,6 @@ export const IPC_INVOKE_CHANNELS = {
   commitAndMerge: 'git:commitAndMerge',
   discardWorktree: 'git:discardWorktree',
   runVerify: 'verify:run',
-  listAgents: 'agents:list',
   controlWindow: 'window:control',
 } as const satisfies Record<keyof FuseInvokeApi, string>;
 
@@ -169,15 +158,6 @@ export const IPC_AUTH_CHANNELS = {
   removeItem: 'auth:removeItem',
 } as const satisfies Record<keyof FuseAuthInvokeApi, string>;
 
-export const IPC_MANAGED_API_CHANNELS = {
-  importKeys: 'managedApi:importKeys',
-  listKeys: 'managedApi:listKeys',
-  removeKey: 'managedApi:removeKey',
-  toggleKey: 'managedApi:toggleKey',
-  verifyPool: 'managedApi:verifyPool',
-  getUsageSummary: 'managedApi:getUsageSummary',
-} as const satisfies Record<keyof FuseManagedInvokeApi, string>;
-
 export const IPC_PERSONA_CHANNELS = {
   list: 'personas:list',
   rename: 'personas:rename',
@@ -187,7 +167,6 @@ export const IPC_PERSONA_CHANNELS = {
 export const IPC_AUTH_CALLBACK_CHANNEL = 'auth:onCallback';
 export const IPC_TELEMETRY_CHANNEL = 'telemetry:snapshot';
 export const IPC_RUN_EVENT_CHANNEL = 'runs:onEvent';
-export const IPC_KEY_UPDATE_CHANNEL = 'managedApi:onKeyUpdate';
 
 declare global {
   interface Window {

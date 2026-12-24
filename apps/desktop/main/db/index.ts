@@ -19,7 +19,8 @@ import type {
   MissionEvent,
   MissionSession,
   MissionSpec,
-  PostMissionMessageInput,
+  TokenUsageRecord,
+  TokenUsageSummary,
   UpdateMissionStageInput,
   VerifyResult,
   Workspace,
@@ -164,6 +165,27 @@ const SCHEMA_V5 = `
   PRAGMA user_version = 5;
 `;
 
+/**
+ * The cloud proxy holds the keys now, so the vault goes. The ledger counts by persona. Only an approval of the
+ * managed API still means something, and the proxy's rate limit needs a random id for this installation.
+ */
+const SCHEMA_V6 = `
+  DROP TABLE managed_api_keys;
+  ALTER TABLE token_usage_ledger RENAME COLUMN role TO persona;
+  ALTER TABLE token_usage_ledger DROP COLUMN provider;
+  ALTER TABLE token_usage_ledger DROP COLUMN model;
+  UPDATE token_usage_ledger SET persona =
+    CASE WHEN persona = 'mentor' THEN 'mentor' WHEN persona IN ('director', 'builder') THEN 'agent' ELSE 'bot' END;
+  DELETE FROM engine_configs WHERE purpose <> 'build' OR config ->> 'engine' <> 'managed-api';
+  DELETE FROM engine_permissions WHERE purpose <> 'build' OR engine <> 'managed-api';
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) STRICT;
+  INSERT INTO settings VALUES ('client-id', lower(hex(randomblob(16))));
+  PRAGMA user_version = 6;
+`;
+
 const RUN_COLUMNS = `id, mission_id AS missionId, runner_id AS runnerId, stage, status,
   started_at AS startedAt, ended_at AS endedAt`;
 
@@ -173,9 +195,6 @@ export interface Verification {
   tree: string | null;
   results: VerifyResult[];
 }
-
-/** What an engine was approved for. A mission has at most one engine for each. */
-export type EnginePurpose = 'mentor' | 'build';
 
 /** The spec after a mentor turn, and what was said in it. */
 export interface MentorTurn {
@@ -199,6 +218,7 @@ export type Store = ReturnType<typeof openStore>;
 export function openStore(path: string) {
   const db = new DatabaseSync(path, { timeout: 5000 });
   db.exec('PRAGMA journal_mode = WAL');
+  const openedAt = Date.now();
 
   function transaction<T>(work: () => T): T {
     db.exec('BEGIN IMMEDIATE');
@@ -214,7 +234,7 @@ export function openStore(path: string) {
 
   transaction(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (typeof version !== 'number' || version > 5) {
+    if (typeof version !== 'number' || version > 6) {
       throw new Error('This Fuse database was created by a newer version of Fuse.');
     }
     if (version < 1) db.exec(SCHEMA_V1);
@@ -222,6 +242,7 @@ export function openStore(path: string) {
     if (version < 3) db.exec(SCHEMA_V3);
     if (version < 4) db.exec(SCHEMA_V4);
     if (version < 5) db.exec(SCHEMA_V5);
+    if (version < 6) db.exec(SCHEMA_V6);
   });
 
   function getMission(id: string): MissionSession {
@@ -300,8 +321,6 @@ export function openStore(path: string) {
   }
 
   return {
-    /** For the key vault, which keeps its own tables in this file. */
-    db,
     close: () => db.close(),
     getMission,
 
@@ -333,8 +352,8 @@ export function openStore(path: string) {
       return rows as unknown as MissionSession[];
     },
 
-    /** `open` gets the new mission's id and answers with its first spec and messages. */
-    createMission(title: string, workspacePath: string, open: (missionId: string) => MentorTurn): MissionSession {
+    /** `open` gets the new mission's id and answers with its first spec, which names the mission, and messages. */
+    createMission(workspacePath: string, open: (missionId: string) => MentorTurn): MissionSession {
       return transaction(() => {
         const now = Date.now();
         const { changes } = db
@@ -342,23 +361,25 @@ export function openStore(path: string) {
           .run(now, workspacePath);
         if (changes === 0) throw new Error('Add this folder as a workspace first.');
         const id = randomUUID();
+        const turn = open(id);
         db.prepare(
           `INSERT INTO missions (id, title, workspace_path, stage, status, created_at, updated_at)
            VALUES (?, ?, ?, 'plan', 'active', ?, ?)`,
-        ).run(id, title, workspacePath, now, now);
+        ).run(id, turn.spec.title, workspacePath, now, now);
         addEvent(id, now, { kind: 'created' });
-        addMentorTurn(id, open(id), now);
+        addMentorTurn(id, turn, now);
         return getMission(id);
       });
     },
 
     getSpec,
 
-    /** Saves the spec and the messages of a turn, and the stage that the spec is in now. */
+    /** Saves the spec and the messages of a turn, the spec's title, and the stage that the spec is in now. */
     saveMentorTurn(missionId: string, turn: MentorTurn, stage: LifecycleStage): void {
       transaction(() => {
         const now = Date.now();
         addMentorTurn(missionId, turn, now);
+        db.prepare('UPDATE missions SET title = ? WHERE id = ?').run(turn.spec.title, missionId);
         setStage(missionId, stage, now);
       });
     },
@@ -380,16 +401,16 @@ export function openStore(path: string) {
       });
     },
 
-    /** The engine the user approved for this mission and purpose, or null. */
-    getEngine(missionId: string, purpose: EnginePurpose): BuildEngine | null {
+    /** The engine the user approved for this mission, or null. */
+    getEngine(missionId: string): BuildEngine | null {
       const row = db
         .prepare(
           `SELECT engine, allow_workspace_rw AS rw, allow_git_worktree AS worktree, allow_terminal AS terminal,
              granted_at AS grantedAt, config
            FROM engine_permissions JOIN engine_configs USING (mission_id, purpose)
-           WHERE mission_id = ? AND purpose = ?`,
+           WHERE mission_id = ?`,
         )
-        .get(missionId, purpose) as
+        .get(missionId) as
         | { engine: EngineConfig['engine']; rw: number; worktree: number; terminal: number; grantedAt: number; config: string }
         | undefined;
       return row
@@ -408,29 +429,23 @@ export function openStore(path: string) {
     },
 
     /**
-     * Records the user's approval, which replaces the one before it. The config is stored with it, so an
-     * approval never covers a command that the user did not see. A build approval opens `build`.
+     * Records the user's approval, which replaces the one before it, and opens `build`. The config is stored with
+     * it, so an approval never covers an engine that the user did not see.
      */
-    grantEngine(missionId: string, purpose: EnginePurpose, config: EngineConfig, permissions: EnginePermissions): void {
+    grantEngine(missionId: string, config: EngineConfig, permissions: EnginePermissions): void {
       transaction(() => {
         const now = Date.now();
         const { stage } = getMission(missionId);
         const { allowWorkspaceRW, allowGitWorktree, allowTerminal } = permissions;
-        db.prepare('INSERT OR REPLACE INTO engine_permissions VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        db.prepare("INSERT OR REPLACE INTO engine_permissions VALUES (?, 'build', ?, ?, ?, ?, ?)").run(
           missionId,
-          purpose,
           config.engine,
           Number(allowWorkspaceRW),
           Number(allowGitWorktree),
           Number(allowTerminal),
           now,
         );
-        db.prepare('INSERT OR REPLACE INTO engine_configs VALUES (?, ?, ?)').run(
-          missionId,
-          purpose,
-          JSON.stringify(config),
-        );
-        if (purpose !== 'build') return;
+        db.prepare("INSERT OR REPLACE INTO engine_configs VALUES (?, 'build', ?)").run(missionId, JSON.stringify(config));
         const grant: EnginePermissionGrant = {
           missionId,
           engine: config.engine,
@@ -444,20 +459,12 @@ export function openStore(path: string) {
       });
     },
 
-    revokeEngine(missionId: string, purpose: EnginePurpose): void {
-      transaction(() => {
-        for (const table of ['engine_permissions', 'engine_configs']) {
-          db.prepare(`DELETE FROM ${table} WHERE mission_id = ? AND purpose = ?`).run(missionId, purpose);
-        }
-      });
-    },
-
     /** True when the user approved a build engine for any mission of the workspace. */
     isWorkspaceApproved(path: string): boolean {
       const row = db
         .prepare(
           `SELECT 1 FROM engine_permissions JOIN missions ON missions.id = mission_id
-           WHERE workspace_path = ? AND purpose = 'build' LIMIT 1`,
+           WHERE workspace_path = ? LIMIT 1`,
         )
         .get(path);
       return row !== undefined;
@@ -494,12 +501,13 @@ export function openStore(path: string) {
       }));
     },
 
-    postMissionMessage({ missionId, text }: PostMissionMessageInput): MissionEvent {
-      return transaction(() => {
-        getMission(missionId);
+    /** Records what the user said to a persona, and the answer. */
+    addExchange(missionId: string, text: string, persona: FusePersonaId, reply: string): void {
+      transaction(() => {
         const now = Date.now();
         db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, missionId);
-        return addEvent(missionId, now, { kind: 'message', text });
+        addEvent(missionId, now, { kind: 'message', text });
+        addEvent(missionId, now, { kind: 'reply', persona, text: reply });
       });
     },
 
@@ -639,13 +647,40 @@ export function openStore(path: string) {
       ).run(missionId, verifiedAt, tree, JSON.stringify(results));
     },
 
-    /** True when the managed API has a key that can be used now. */
-    hasActiveKey(): boolean {
-      return (
-        db
-          .prepare("SELECT 1 FROM managed_api_keys WHERE status = 'active' OR (status = 'cooldown' AND cooldown_until <= ?)")
-          .get(Date.now()) !== undefined
-      );
+    /** A random id of this installation, for the rate limit of the cloud proxy. */
+    getClientId: (): string => String(db.prepare("SELECT value FROM settings WHERE key = 'client-id'").get()?.value),
+
+    addTokenUsage({ missionId, persona, inputTokens, outputTokens }: TokenUsageRecord): void {
+      // A mission can be deleted while its answer is on the way. The tokens were still used.
+      db.prepare(
+        `INSERT INTO token_usage_ledger (mission_id, persona, input_tokens, output_tokens, created_at)
+         VALUES ((SELECT id FROM missions WHERE id = ?), ?, ?, ?, ?)`,
+      ).run(missionId, persona, inputTokens, outputTokens, Date.now());
+    },
+
+    /** The session starts when this store opens. */
+    getTokenUsage(): TokenUsageSummary {
+      const session = db
+        .prepare(
+          `SELECT coalesce(sum(input_tokens), 0) AS input, coalesce(sum(output_tokens), 0) AS output
+           FROM token_usage_ledger WHERE created_at >= ?`,
+        )
+        .get(openedAt) as { input: number; output: number };
+      const today = db
+        .prepare(
+          `SELECT persona, sum(input_tokens + output_tokens) AS tokens
+           FROM token_usage_ledger WHERE created_at >= ? GROUP BY persona`,
+        )
+        .all(new Date().setHours(0, 0, 0, 0)) as { persona: FusePersonaId; tokens: number }[];
+      const byPersona = { mentor: 0, agent: 0, bot: 0 };
+      for (const { persona, tokens } of today) byPersona[persona] = tokens;
+      return {
+        sessionInputTokens: session.input,
+        sessionOutputTokens: session.output,
+        dailyTotalTokens: byPersona.mentor + byPersona.agent + byPersona.bot,
+        byPersona,
+        remainingBalance: null,
+      };
     },
 
     /** By persona. Only those that the user renamed. */

@@ -7,7 +7,7 @@ import {
   type SpecMilestone,
   type VerifyResult,
 } from '@fuse/shared';
-import { mentions, readScope } from '../mentor/answers.ts';
+import { mentions, readScope } from './scope.ts';
 
 export interface WorkspaceSummary {
   /** Paths relative to the working folder. May be cut to a limit. */
@@ -208,13 +208,4 @@ export function directOrder(input: DirectorInput): DirectorDispatch {
   const note =
     overrides.length > 0 && `The spec cut ${overrides.join(', ')} from version one, and your order brings it in for this run.`;
   return { order, summary: [summary, note].filter(Boolean).join(' '), enginePrompt, engine };
-}
-
-/** The prompt for the model that plans an order, before an engine without tools of its own builds it. */
-export function askForPlan(input: Omit<DirectorInput, 'plan'>): string {
-  return [
-    'You are the Director of this product. An engineer will get the build order below. Write the plan for it.',
-    'Answer with 3 to 8 numbered steps and nothing else. Each step names the files to create or change, what changes there, and how to see that it works. Stay inside the scope, and use only what the spec and the list of files support. Write no code.',
-    tagged('build_order', directOrder({ ...input, plan: null }).enginePrompt),
-  ].join('\n\n');
 }

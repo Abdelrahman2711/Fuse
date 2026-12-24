@@ -1,4 +1,4 @@
-import type { EngineConfig, FuseIpcApi, MentorSession, MissionSession } from '@fuse/shared';
+import type { FuseIpcApi, MentorSession, MissionSession } from '@fuse/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatIpcError } from './format.ts';
 
@@ -86,10 +86,8 @@ export function useMentor(
     cancel: () => {
       if (!missionId) return;
       cancelled.current.add(missionId);
-      void api.cancelMentorTurn(missionId);
+      void api.cancelReply(missionId);
     },
-    /** The user has just allowed `config`, or has gone back to guided questions with null. */
-    chooseEngine: (config: EngineConfig | null) => void act((id) => api.setMentorEngine({ missionId: id, config })),
     lock: () => void act((id) => api.lockSpec(id)),
   };
 }

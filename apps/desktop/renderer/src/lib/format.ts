@@ -1,16 +1,12 @@
 import {
-  type AgentNode,
-  type AgentStatus,
+  type FusePersonaId,
   LIFECYCLE_STAGES,
   type LifecycleStage,
-  type LocalEngineStatus,
-  type LocalRuntimeId,
   type MissionEvent,
   type MissionSession,
   type MissionStatus,
   STAGE_LABELS,
 } from '@fuse/shared';
-import { ENGINE_NAMES } from './engines.ts';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
@@ -23,13 +19,6 @@ export function formatBytes(bytes: number): string {
 
 export function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US').format(value);
-}
-
-export function formatContextTokens(tokens: number): string {
-  if (tokens >= 1024 && tokens % 1024 === 0) {
-    return `${tokens / 1024}K`;
-  }
-  return `${formatNumber(tokens)} tok`;
 }
 
 /** "850 ms", "4.2 s", or "3m 05s". */
@@ -118,9 +107,9 @@ export function formatIpcError(error: unknown): string {
 }
 
 export const STAGE_DESCRIPTIONS: Record<LifecycleStage, string> = {
-  plan: 'Checkpoints 1 to 5: the problem, the scope, and the look',
-  spec: 'Checkpoints 6 to 11: the stack, the limits, and the build order',
-  build: 'The Director briefs the engine you approved',
+  plan: 'The problem, the scope, and the look',
+  spec: 'The stack, the limits, and the build order',
+  build: 'Write the code from the locked spec',
   verify: "Run the project's own checks",
   ship: 'Commit and merge the changes',
 };
@@ -134,55 +123,12 @@ export function stageState(stage: LifecycleStage, mission: MissionSession): Stag
   return distance > 0 ? 'locked' : 'done';
 }
 
-export const RUNTIME_LABELS: Record<LocalRuntimeId, string> = {
-  magnitude: 'Magnitude',
-  ollama: 'Ollama',
-};
-
-/** The engine Fuse uses now, or the one it recommends when none is installed. */
-export function describeEngine({ engine, runtimes, recommendation }: LocalEngineStatus) {
-  if (engine === 'none') {
-    return {
-      name: RUNTIME_LABELS[recommendation.runtime],
-      version: null,
-      status: 'Not installed',
-      running: false,
-    };
-  }
-  const { running, version } = runtimes[engine];
-  return { name: RUNTIME_LABELS[engine], version, status: running ? 'Ready' : 'Stopped', running };
-}
-
 export const MISSION_STATUS_LABELS: Record<MissionStatus, string> = {
   active: 'Active',
   paused: 'Paused',
   completed: 'Completed',
   failed: 'Failed',
 };
-
-export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
-  offline: 'Offline',
-  idle: 'Ready',
-  running: 'Active',
-  blocked: 'Blocked',
-  error: 'Error',
-};
-
-/** "Claude (Opus 5.6)", or the bare name when no model is known. */
-export function agentLabel({ name, model }: AgentNode): string {
-  return model ? `${name} (${model})` : name;
-}
-
-const TITLE_MAX_CHARS = 80;
-
-/** A mission's title from the first line of its idea, cut between words. */
-export function missionTitle(idea: string): string {
-  const line = idea.trim().split('\n', 1)[0]?.replace(/\s+/g, ' ').trim() ?? '';
-  if (line.length <= TITLE_MAX_CHARS) return line;
-  const cut = line.slice(0, TITLE_MAX_CHARS);
-  const lastSpace = cut.lastIndexOf(' ');
-  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:.-]+$/, '')}…`;
-}
 
 /** "Mission 03": the mission's place in its workspace, oldest first. */
 export function missionLabel(mission: MissionSession, missions: MissionSession[]): string {
@@ -193,7 +139,7 @@ export function missionLabel(mission: MissionSession, missions: MissionSession[]
   return `Mission ${String(earlier.length + 1).padStart(2, '0')}`;
 }
 
-export function eventLabel(event: MissionEvent): string {
+export function eventLabel(event: MissionEvent, personaName: (id: FusePersonaId) => string): string {
   switch (event.kind) {
     case 'created':
       return 'Mission created';
@@ -204,10 +150,12 @@ export function eventLabel(event: MissionEvent): string {
     case 'message':
     case 'order':
       return 'You';
+    case 'reply':
+      return personaName(event.persona);
     case 'spec-locked':
       return 'Spec locked';
     case 'engine-granted':
-      return `Build engine approved: ${ENGINE_NAMES[event.grant.engine]}`;
+      return 'Build allowed';
     case 'merged':
       return `Merged ${event.branchName} into ${event.baseBranch}`;
     case 'discarded':

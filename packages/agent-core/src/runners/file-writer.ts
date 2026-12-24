@@ -61,10 +61,21 @@ export async function describeProject(directory: string, prompt: string, maxChar
     .join('\n\n');
 }
 
+const FILE_BLOCK = /^[ \t]*<file path="([^"\n]+)">\n([\s\S]*?)^[ \t]*<\/file>/gm;
+
+/** What a model says around its files. A file that was cut off is not something it says. */
+export const withoutFiles = (answer: string): string =>
+  answer
+    .replaceAll('\r\n', '\n')
+    .replace(FILE_BLOCK, '')
+    .replace(/^[ \t]*<file path="[\s\S]*$/m, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
 /** The files in a model's answer. A file that was cut off before its end is left out and counted. */
 export function parseFiles(answer: string): { files: WrittenFile[]; cutOff: number } {
   const normalized = answer.replaceAll('\r\n', '\n');
-  const files = [...normalized.matchAll(/^[ \t]*<file path="([^"\n]+)">\n([\s\S]*?)^[ \t]*<\/file>/gm)].map(
+  const files = [...normalized.matchAll(FILE_BLOCK)].map(
     ([, path = '', body = '']) => {
       // Many models wrap a file in a code fence, although nobody asked for one.
       const fenced = /^\s*(`{3,})[^\n`]*\n([\s\S]*?)\n\1\s*$/.exec(body)?.[2];
@@ -117,14 +128,15 @@ export async function writeFiles(directory: string, files: WrittenFile[]): Promi
 export async function applyAnswer(
   directory: string,
   answer: string,
-  modelId: string,
+  /** Who answered, for the reason. */
+  name: string,
   say: (type: AgentStreamEventType, content: string, filePath?: string) => void,
 ): Promise<string | null> {
   const { files, cutOff } = parseFiles(answer);
   if (files.length === 0) {
     return cutOff > 0
-      ? `${modelId} ran out of room before its first file was complete. Ask for a smaller step`
-      : `${modelId} answered without a file, so nothing changed. Name the file to create or change`;
+      ? `${name} ran out of room before its first file was complete. Ask for a smaller step`
+      : `${name} answered without a file, so nothing changed. Name the file to create or change`;
   }
   try {
     await writeFiles(directory, files);

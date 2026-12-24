@@ -1,25 +1,16 @@
 import {
-  type AgentNode,
   type AgentRun,
   type AgentStreamEvent,
-  type ApiKeyEntry,
-  type PoolProviderId,
   type AuthCallback,
   DEFAULT_PERSONAS,
   FUSE_PERSONA_IDS,
   type FileDiffSummary,
   type FuseAuthApi,
   type FuseIpcApi,
-  type FuseManagedApi,
   type FusePersonaConfig,
   type FusePersonasApi,
   type HardwareProfile,
-  type KeyHealthCheckResult,
-  type KeyUpdate,
   LIFECYCLE_STAGES,
-  type LocalBuildModel,
-  type LocalEngineStatus,
-  MISSION_MESSAGE_MAX_LENGTH,
   type MentorMessage,
   type MentorSession,
   type MissionEvent,
@@ -27,6 +18,7 @@ import {
   type MissionSession,
   type MissionSpec,
   SPEC_CHECKPOINTS,
+  STAGE_PERSONAS,
   type SpecCheckpointId,
   type TelemetrySnapshot,
   type VerifyResult,
@@ -41,7 +33,6 @@ const GiB = 1024 ** 3;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 let activePreset: MockHardwarePreset = 'intel-iris-xe';
-let ollamaRunning = true;
 
 export function getMockHardwarePreset(): MockHardwarePreset {
   return activePreset;
@@ -129,89 +120,6 @@ function buildHardwareProfile(preset: MockHardwarePreset): HardwareProfile {
   };
 }
 
-const buildModel = (freeGiB: number, installed: boolean): LocalBuildModel => ({
-  modelId: 'qwen3.5:4b',
-  sizeBytes: Math.round(3.1 * GiB),
-  contextTokens: 16384,
-  requiredBytes: Math.round(6.6 * GiB),
-  freeBytes: freeGiB * GiB,
-  installed,
-});
-
-function buildEngineStatus(preset: MockHardwarePreset): LocalEngineStatus {
-  if (preset === 'nvidia-rtx') {
-    return {
-      engine: 'ollama',
-      runtimes: {
-        magnitude: { installed: false, version: null, running: false },
-        ollama: { installed: true, version: '0.5.7', running: false },
-      },
-      availableModels: [],
-      runningModelId: null,
-      recommendation: {
-        runtime: 'magnitude',
-        reason: 'This GPU can run Magnitude',
-        tier: 'large',
-        modelId: 'magnitude-coder-moe-30b-q4',
-        modelSizeBytes: Math.round(17.5 * GiB),
-        contextCapTokens: 32768,
-      },
-      buildModel: buildModel(18.4, false),
-    };
-  }
-
-  if (preset === 'cpu-only') {
-    return {
-      engine: 'none',
-      runtimes: {
-        magnitude: { installed: false, version: null, running: false },
-        ollama: { installed: false, version: null, running: false },
-      },
-      availableModels: [],
-      runningModelId: null,
-      recommendation: {
-        runtime: 'ollama',
-        reason: 'Not enough free RAM for a local model. Close some apps, then rescan',
-        tier: null,
-        modelId: null,
-        modelSizeBytes: null,
-        contextCapTokens: null,
-      },
-      buildModel: buildModel(2.3, false),
-    };
-  }
-
-  return {
-    engine: 'ollama',
-    runtimes: {
-      magnitude: { installed: false, version: null, running: false },
-      ollama: { installed: true, version: '0.5.11', running: ollamaRunning },
-    },
-    availableModels: [
-      {
-        id: 'qwen2.5-coder:7b',
-        sizeBytes: Math.round(4.7 * GiB),
-        maxContextTokens: 32768,
-      },
-      {
-        id: 'qwen2.5-coder:3b',
-        sizeBytes: Math.round(1.9 * GiB),
-        maxContextTokens: 32768,
-      },
-    ],
-    runningModelId: ollamaRunning ? 'qwen2.5-coder:7b' : null,
-    recommendation: {
-      runtime: 'ollama',
-      reason: 'No int64 atomics, so Ollama runs on the CPU',
-      tier: 'small',
-      modelId: 'qwen2.5-coder:7b',
-      modelSizeBytes: Math.round(4.7 * GiB),
-      contextCapTokens: 8192,
-    },
-    buildModel: buildModel(7.2, true),
-  };
-}
-
 const SAMPLE_PATCH = `diff --git a/packages/agent-core/src/scan.ts b/packages/agent-core/src/scan.ts
 index 1f0c3aa..9d1e2b4 100644
 --- a/packages/agent-core/src/scan.ts
@@ -245,23 +153,21 @@ const SAMPLE_FILES: FileDiffSummary[] = [
 
 /** What an engine sends during a build, in order. */
 const SAMPLE_STEPS: Pick<AgentStreamEvent, 'type' | 'content' | 'filePath'>[] = [
-  { type: 'status', content: 'Working with claude-opus-5-6' },
-  { type: 'tool_use', content: 'Read', filePath: 'packages/agent-core/src/scan.ts' },
+  { type: 'status', content: 'Reading the project' },
+  { type: 'status', content: 'Writing the code' },
   { type: 'tool_use', content: 'Edit', filePath: 'packages/agent-core/src/scan.ts' },
   { type: 'diff', content: SAMPLE_PATCH, filePath: 'packages/agent-core/src/scan.ts' },
-  { type: 'tool_use', content: 'node --test packages/agent-core/src/scan.test.ts' },
-  { type: 'terminal', content: '✔ two callers share one scan (2.1 ms)\nℹ pass 1\nℹ fail 0' },
   { type: 'text', content: 'Callers now share one scan. The test covers two at once.' },
 ];
 
 const mapCheckpoints = <T>(value: (id: SpecCheckpointId) => T) =>
   Object.fromEntries(SPEC_CHECKPOINTS.map(({ id }) => [id, value(id)])) as Record<SpecCheckpointId, T>;
 
-function sampleSpec(missionId: string, title: string, idea: string): MissionSpec {
+function sampleSpec(missionId: string): MissionSpec {
   return {
     missionId,
-    title,
-    idea,
+    title: 'New mission',
+    idea: '',
     checkpoints: mapCheckpoints(() => ({ decisions: [], completedAt: null })),
     currentCheckpoint: 'problem',
     mustHaves: [],
@@ -290,10 +196,17 @@ const sampleMarkdown = (spec: MissionSpec) =>
     ]),
   ].join('\n\n');
 
-const sampleQuestion = (id: SpecCheckpointId) => {
-  const checkpoint = SPEC_CHECKPOINTS.find((known) => known.id === id);
-  return `**${checkpoint?.title}**\n\nThis step needs: ${checkpoint?.goal.toLowerCase()}. What do you have in mind?`;
-};
+/** A greeting gets a greeting back, and settles nothing. */
+const isSmallTalk = (text: string) => /^(hi|hey|hello|yo|thanks|thank you|how are you)\b.{0,24}$/i.test(text.trim());
+
+function sampleReply(spec: MissionSpec, text: string): string {
+  if (isSmallTalk(text)) return 'Hey, good to have you here. How is your day going? Whenever you feel like it, tell me what you have in mind.';
+  const open = SPEC_CHECKPOINTS.find(({ id }) => id === spec.currentCheckpoint);
+  if (!open || open.id === 'review') {
+    return 'That settles it. You can lock the spec with the button above the message box, or still change something.';
+  }
+  return `That makes sense, I have it down. What are your thoughts on the next part: ${open.goal.toLowerCase()}?`;
+}
 
 const SAMPLE_USER = {
   id: 'sample-user',
@@ -335,118 +248,6 @@ function createMockAuth(): FuseAuthApi {
     },
     async removeItem(key) {
       items.delete(key);
-    },
-  };
-}
-
-const SAMPLE_KEYS: [PoolProviderId, string, ApiKeyEntry['status'], number][] = [
-  ['nvidia', 'nvapi-...a4f2', 'active', 18_240],
-  ['nvidia', 'nvapi-...9c01', 'cooldown', 41_800],
-  ['nvidia', 'nvapi-...77de', 'invalid', 0],
-  ['groq', 'gsk_...Qm8x', 'active', 6_120],
-  ['mistral', '...f0Zk', 'exhausted', 0],
-];
-const SAMPLE_ERRORS: Partial<Record<ApiKeyEntry['status'], number>> = { cooldown: 429, invalid: 401, exhausted: 402 };
-
-/** Keeps a masked sample of each key, and nothing after a reload. */
-function createMockManagedApi(): FuseManagedApi {
-  let keys: ApiKeyEntry[] = SAMPLE_KEYS.map(([provider, maskedKey, status, tokens], index) => ({
-    id: `key-${index + 1}`,
-    provider,
-    label: `Key ${index + 1}`,
-    maskedKey,
-    accountId: null,
-    status,
-    cooldownUntil: status === 'cooldown' ? Date.now() + 60_000 : null,
-    lastErrorCode: SAMPLE_ERRORS[status] ?? null,
-    requestsToday: Math.ceil(tokens / 2400),
-    tokensUsedToday: tokens,
-    lastUsedAt: tokens > 0 ? Date.now() - 240_000 : null,
-  }));
-  let nextKey = keys.length + 1;
-  const listeners = new Set<(update: KeyUpdate) => void>();
-  const copy = () => keys.map((key) => ({ ...key }));
-
-  function change(keyId: string, changes: Partial<ApiKeyEntry>, check: KeyHealthCheckResult | null): ApiKeyEntry {
-    const key = keys.find(({ id }) => id === keyId);
-    if (!key) throw new Error('That key does not exist.');
-    Object.assign(key, changes);
-    for (const listener of listeners) listener({ key: { ...key }, check });
-    return { ...key };
-  }
-
-  return {
-    async importKeys({ provider, rawKeys, accountId }) {
-      await delay(400);
-      const known = new Set(keys.map(({ maskedKey }) => maskedKey));
-      const lines = rawKeys.map((line) => line.trim()).filter(Boolean);
-      const valid = lines.filter((line) => /^\S{8,}$/.test(line));
-      const fresh = [...new Set(valid.map((line) => `...${line.slice(-4)}`))].filter((masked) => !known.has(masked));
-      keys = [
-        ...keys,
-        ...fresh.map((maskedKey): ApiKeyEntry => {
-          const number = nextKey++;
-          return {
-            id: `key-${number}`,
-            provider,
-            label: `Key ${number}`,
-            maskedKey,
-            accountId,
-            status: 'active',
-            cooldownUntil: null,
-            lastErrorCode: null,
-            requestsToday: 0,
-            tokensUsedToday: 0,
-            lastUsedAt: null,
-          };
-        }),
-      ];
-      return { added: fresh.length, duplicates: valid.length - fresh.length, rejected: lines.length - valid.length, keys: copy() };
-    },
-    listKeys: async () => copy(),
-    async removeKey(keyId) {
-      keys = keys.filter(({ id }) => id !== keyId);
-      return copy();
-    },
-    toggleKey: async (keyId, enabled) =>
-      change(keyId, { status: enabled ? 'active' : 'disabled', cooldownUntil: null, lastErrorCode: null }, null),
-    async verifyPool(provider) {
-      const results: KeyHealthCheckResult[] = [];
-      for (const { id, provider: owner, status } of copy()) {
-        if (status === 'disabled' || (provider && owner !== provider)) continue;
-        await delay(350);
-        const httpStatus = SAMPLE_ERRORS[status] ?? 200;
-        const check = {
-          keyId: id,
-          provider: owner,
-          ok: httpStatus === 200,
-          httpStatus,
-          latencyMs: 180 + Math.round(Math.random() * 400),
-          error: httpStatus === 200 ? null : `The provider answered with HTTP ${httpStatus}`,
-        };
-        change(id, {}, check);
-        results.push(check);
-      }
-      return results;
-    },
-    async getUsageSummary() {
-      const total = (provider: PoolProviderId) =>
-        keys.filter((key) => key.provider === provider).reduce((sum, key) => sum + key.tokensUsedToday, 0);
-      const byProvider = { nvidia: total('nvidia'), groq: total('groq'), mistral: total('mistral'), cloudflare: total('cloudflare') };
-      const daily = Object.values(byProvider).reduce((sum, tokens) => sum + tokens, 0);
-      const builder = Math.round(daily * 0.7);
-      return {
-        sessionInputTokens: Math.round(daily * 0.4),
-        sessionOutputTokens: Math.round(daily * 0.1),
-        dailyTotalTokens: daily,
-        byProvider,
-        byRole: { mentor: daily - builder, director: 0, builder, verifier: 0, ship: 0 },
-        remainingBalance: null,
-      };
-    },
-    onKeyUpdate(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
     },
   };
 }
@@ -569,19 +370,38 @@ export function createMockFuseApi(): FuseIpcApi {
     dirtyFilesCount: SAMPLE_FILES.length,
   });
   const executions = new Map<string, MissionExecution>();
-  const talks = new Map<string, Omit<MentorSession, 'mission' | 'spec' | 'markdown'>>();
-  /** The mentor's reply that is on its way, by mission. */
-  const cancelledTurns = new Set<string>();
+  const talks = new Map<string, MentorMessage[]>();
+  /** Missions whose reply the user has stopped. Null is the conversation without a mission. */
+  const cancelledReplies = new Set<string | null>();
+  const tokens = { mentor: 0, agent: 0, bot: 0 };
 
-  function say(missionId: string, message: Omit<MentorMessage, 'id' | 'createdAt'>): void {
-    talks.get(missionId)?.messages.push({ ...message, id: nextEventId++, createdAt: Date.now() });
+  /** Waits as long as a reply takes, and rejects when the user stops it. */
+  async function writeReply(missionId: string | null, persona: keyof typeof tokens): Promise<void> {
+    cancelledReplies.delete(missionId);
+    await delay(1500);
+    if (cancelledReplies.has(missionId)) throw new Error('The message was cancelled.');
+    tokens[persona] += 1240;
   }
 
-  function openTalk({ id, title }: MissionSession, idea: string): void {
-    const spec = sampleSpec(id, title, idea);
+  function say(missionId: string, role: MentorMessage['role'], text: string): void {
+    talks.get(missionId)?.push({ role, text, id: nextEventId++, createdAt: Date.now() });
+  }
+
+  /** The user's message and the mentor's reply, and what they settle. */
+  function exchange(missionId: string, text: string): MissionSpec {
+    const { execution } = requireMission(missionId);
+    const before = execution.spec ?? sampleSpec(missionId);
+    const spec = isSmallTalk(text) ? before : answerCheckpoint({ ...before, idea: before.idea || text }, text);
+    execution.spec = spec;
+    say(missionId, 'user', text);
+    say(missionId, 'mentor', sampleReply(spec, text));
+    return spec;
+  }
+
+  function openTalk({ id }: MissionSession, text: string): void {
     executions.set(id, {
       missionId: id,
-      spec,
+      spec: null,
       buildEngine: null,
       runs: [],
       events: [],
@@ -590,23 +410,22 @@ export function createMockFuseApi(): FuseIpcApi {
       verifyResults: null,
       verified: false,
     });
-    talks.set(id, { messages: [], engine: null });
-    say(id, { role: 'user', text: idea, checkpointId: 'problem', source: null, fallbackReason: null });
-    say(id, { role: 'mentor', text: sampleQuestion('problem'), checkpointId: 'problem', source: 'guided', fallbackReason: null });
+    talks.set(id, []);
+    exchange(id, text);
   }
 
   for (const mission of missions) {
     openTalk(mission, mission.title);
     if (mission.stage === 'plan') continue;
     const { execution } = requireMission(mission.id);
-    let spec = execution.spec ?? sampleSpec(mission.id, mission.title, mission.title);
+    let spec = execution.spec ?? sampleSpec(mission.id);
     for (const { goal } of SPEC_CHECKPOINTS) spec = answerCheckpoint(spec, goal);
-    execution.spec = { ...spec, lockedAt: now - 1000 * 60 * 20 };
+    execution.spec = { ...spec, title: mission.title, lockedAt: now - 1000 * 60 * 20 };
     execution.buildEngine = {
-      config: { engine: 'mcp', command: 'claude' },
+      config: { engine: 'managed-api' },
       grant: {
         missionId: mission.id,
-        engine: 'mcp',
+        engine: 'managed-api',
         allowWorkspaceRW: true,
         allowGitWorktree: true,
         allowTerminal: true,
@@ -619,9 +438,9 @@ export function createMockFuseApi(): FuseIpcApi {
 
   function sessionOf(missionId: string): MentorSession {
     const { mission, execution } = requireMission(missionId);
-    const talk = talks.get(missionId);
-    if (!execution.spec || !talk) throw new Error('This mission has no spec.');
-    return structuredClone({ mission, spec: execution.spec, markdown: sampleMarkdown(execution.spec), ...talk });
+    const messages = talks.get(missionId);
+    if (!execution.spec || !messages) throw new Error('This mission has no spec.');
+    return structuredClone({ mission, spec: execution.spec, markdown: sampleMarkdown(execution.spec), messages });
   }
 
   const runListeners = new Set<(event: AgentStreamEvent) => void>();
@@ -678,8 +497,6 @@ export function createMockFuseApi(): FuseIpcApi {
       0.5 * GiB,
       Math.min(ramTotal - 1.5 * GiB, currentScan.ram.freeBytes + wave * 0.35 * GiB),
     );
-    const engine = buildEngineStatus(activePreset);
-    const running = engine.engine !== 'none' && engine.runtimes[engine.engine].running;
 
     return {
       timestamp: Date.now(),
@@ -688,10 +505,10 @@ export function createMockFuseApi(): FuseIpcApi {
       ramFreeBytes: ramFree,
       gpuLoadPercent: isNvidia ? Math.round(6 + Math.abs(wave) * 11) : null,
       vramUsedBytes: isNvidia ? Math.round((1.8 + Math.abs(wave) * 0.4) * GiB) : null,
-      inputTokens: running ? 1420 + sampleCount * 32 : 0,
-      outputTokens: running ? 486 + sampleCount * 14 : 0,
-      tokensPerSecond: running ? Number((21.4 + wave * 3.1).toFixed(1)) : null,
-      latencyMs: running ? Math.round(440 + wave * 55) : null,
+      inputTokens: 0,
+      outputTokens: 0,
+      tokensPerSecond: null,
+      latencyMs: null,
     };
   }
 
@@ -705,7 +522,6 @@ export function createMockFuseApi(): FuseIpcApi {
 
   return {
     auth: createMockAuth(),
-    managedApi: createMockManagedApi(),
     personas: createMockPersonas(),
     async scanHardware() {
       if (scanPromise) return scanPromise;
@@ -719,9 +535,15 @@ export function createMockFuseApi(): FuseIpcApi {
       return scanPromise;
     },
 
-    async getLocalEngineStatus() {
-      await delay(120);
-      return buildEngineStatus(activePreset);
+    async getTokenUsage() {
+      const total = tokens.mentor + tokens.agent + tokens.bot;
+      return {
+        sessionInputTokens: Math.round(total * 0.8),
+        sessionOutputTokens: Math.round(total * 0.2),
+        dailyTotalTokens: total,
+        byPersona: { ...tokens },
+        remainingBalance: null,
+      };
     },
 
     async listWorkspaces() {
@@ -747,12 +569,12 @@ export function createMockFuseApi(): FuseIpcApi {
       return [...workspaces];
     },
 
-    async startMentor({ title, idea, workspacePath }) {
-      await delay(140);
+    async startMentor({ text, workspacePath }) {
+      await writeReply(null, 'mentor');
       const timestamp = Date.now();
       const mission: MissionSession = {
         id: `m-${timestamp}`,
-        title,
+        title: 'New mission',
         workspacePath,
         worktreePath: null,
         stage: 'plan',
@@ -762,7 +584,7 @@ export function createMockFuseApi(): FuseIpcApi {
       };
       missions = [mission, ...missions];
       addEvent(mission.id, { kind: 'created', createdAt: timestamp });
-      openTalk(mission, idea);
+      openTalk(mission, text);
       return sessionOf(mission.id);
     },
     async getMentorSession(missionId) {
@@ -770,41 +592,17 @@ export function createMockFuseApi(): FuseIpcApi {
       return sessionOf(missionId);
     },
     async sendMentorMessage({ missionId, text }) {
-      const { spec, engine } = sessionOf(missionId);
-      cancelledTurns.delete(missionId);
-      await delay(engine ? 2500 : 80);
-      if (cancelledTurns.has(missionId)) throw new Error('The message was cancelled.');
-      const { mission, execution } = requireMission(missionId);
-      const next = answerCheckpoint(spec, text);
-      execution.spec = next;
-      say(missionId, { role: 'user', text, checkpointId: spec.currentCheckpoint, source: null, fallbackReason: null });
-      // A message with "offline" in it shows what happens when the linked engine fails.
-      const failed = engine !== null && text.includes('offline');
-      say(missionId, {
-        role: 'mentor',
-        text:
-          next.currentCheckpoint === 'review'
-            ? 'Every checkpoint is done. Read the whole spec, then lock it, or tell me what to correct.'
-            : sampleQuestion(next.currentCheckpoint),
-        checkpointId: next.currentCheckpoint,
-        source: engine && !failed ? engine : 'guided',
-        fallbackReason: failed ? 'Claude is not signed in. Run "claude" in a terminal and sign in.' : null,
-      });
-      const stage = isStageSpecified(next, 'plan') ? 'spec' : 'plan';
+      await writeReply(missionId, 'mentor');
+      const { mission } = requireMission(missionId);
+      const stage = isStageSpecified(exchange(missionId, text), 'plan') ? 'spec' : 'plan';
       if (stage !== mission.stage) {
         addEvent(missionId, { kind: 'stage-changed', from: mission.stage, to: stage, createdAt: Date.now() });
         updateMission(missionId, { stage });
       }
       return sessionOf(missionId);
     },
-    async cancelMentorTurn(missionId) {
-      cancelledTurns.add(missionId);
-    },
-    async setMentorEngine({ missionId, config }) {
-      await delay(200);
-      const talk = talks.get(missionId);
-      if (talk) talk.engine = config?.engine ?? null;
-      return sessionOf(missionId);
+    async cancelReply(missionId) {
+      cancelledReplies.add(missionId);
     },
     async lockSpec(missionId) {
       await delay(200);
@@ -814,32 +612,31 @@ export function createMockFuseApi(): FuseIpcApi {
       addEvent(missionId, { kind: 'spec-locked', createdAt: Date.now() });
       return sessionOf(missionId);
     },
-    async grantEnginePermission({ missionId, config, permissions }) {
+    async grantEnginePermission({ missionId, permissions }) {
       await delay(400);
       const { mission, execution } = requireMission(missionId);
-      if (config.engine === 'mcp' && config.command.startsWith('missing')) throw new Error(`"${config.command}" is not on PATH.`);
-      const grant = { ...permissions, missionId, engine: config.engine, grantedAt: Date.now() };
-      execution.buildEngine = { config, grant };
+      const grant = { ...permissions, missionId, engine: 'managed-api' as const, grantedAt: Date.now() };
+      execution.buildEngine = { config: { engine: 'managed-api' }, grant };
       addEvent(missionId, { kind: 'engine-granted', grant, createdAt: Date.now() });
       if (mission.stage !== 'spec') return mission;
       addEvent(missionId, { kind: 'stage-changed', from: 'spec', to: 'build', createdAt: Date.now() });
       return updateMission(missionId, { stage: 'build' });
     },
-    async checkOpenCode() {
-      await delay(300);
-      const installed = activePreset !== 'cpu-only';
-      return { installed, path: installed ? 'C:/Users/mira/AppData/Roaming/npm/opencode.cmd' : null };
-    },
-    async sendDirectorOrder({ missionId, order }) {
-      await delay(400);
+    async sendDirectorOrder({ missionId, order, startsBuild }) {
       const { execution } = requireMission(missionId);
-      const engine = execution.buildEngine?.config.engine;
-      if (!engine) throw new Error('Choose a build engine first.');
+      if (!execution.buildEngine) throw new Error('Allow the build first.');
+      await writeReply(missionId, 'agent');
+      if (!startsBuild && (isSmallTalk(order) || order.trim().endsWith('?'))) {
+        const reply = 'Sure. The spec is locked, so I know what to build. Tell me to start, or tell me what matters most to you.';
+        addEvent(missionId, { kind: 'message', text: order, createdAt: Date.now() });
+        addEvent(missionId, { kind: 'reply', persona: 'agent', text: reply, createdAt: Date.now() });
+        return { dispatched: false, reply };
+      }
       const startedAt = Date.now();
       const run: AgentRun = {
         id: `run-${startedAt}`,
         missionId,
-        runnerId: engine === 'mcp' ? 'claude' : engine,
+        runnerId: 'managed-api',
         stage: 'build',
         status: 'running',
         startedAt,
@@ -847,9 +644,9 @@ export function createMockFuseApi(): FuseIpcApi {
       };
       const dispatch = {
         order,
-        summary: 'Asks the engine to share one hardware scan between callers, and to cover it with a test.',
+        summary: 'I am going to share one hardware scan between callers, and cover it with a test.',
         enginePrompt: `You are the builder for this mission.\n\n## Order\n${order}\n\n## Locked spec\n${execution.spec ? sampleMarkdown(execution.spec) : ''}`,
-        engine,
+        engine: 'managed-api' as const,
       };
       addEvent(missionId, { kind: 'order', runId: run.id, dispatch, createdAt: startedAt });
       execution.runs.push(run);
@@ -906,92 +703,14 @@ export function createMockFuseApi(): FuseIpcApi {
       return [...(eventsByMission.get(missionId) ?? [])];
     },
 
-    async postMissionMessage(input) {
-      await delay(120);
-      const text = input.text.trim();
-      if (!text) throw new Error('Message cannot be empty.');
-      if (text.length > MISSION_MESSAGE_MAX_LENGTH) {
-        throw new Error(
-          `Message exceeds ${MISSION_MESSAGE_MAX_LENGTH} characters.`,
-        );
-      }
-      const target = missions.find((m) => m.id === input.missionId);
-      if (!target) throw new Error('Mission not found.');
-
-      const timestamp = Date.now();
-      const updated: MissionSession = { ...target, updatedAt: timestamp };
-      missions = missions.map((m) => (m.id === updated.id ? updated : m));
-
-      const ev: MissionEvent = {
-        id: nextEventId++,
-        missionId: input.missionId,
-        kind: 'message',
-        text,
-        createdAt: timestamp,
-      };
-      const currentEvents = eventsByMission.get(input.missionId) ?? [];
-      eventsByMission.set(input.missionId, [...currentEvents, ev]);
-      return ev;
+    async sendMissionMessage({ missionId, text }) {
+      await writeReply(missionId, 'bot');
+      const persona = STAGE_PERSONAS[requireMission(missionId).mission.stage];
+      const reply = 'Happy to help. The checks install the packages, then run the typecheck and the tests.';
+      addEvent(missionId, { kind: 'message', text, createdAt: Date.now() });
+      addEvent(missionId, { kind: 'reply', persona, text: reply, createdAt: Date.now() });
     },
 
-    async listAgents(): Promise<AgentNode[]> {
-      await delay(90);
-      const engine = buildEngineStatus(activePreset);
-      const working = [...executions.values()]
-        .flatMap(({ runs }) => runs)
-        .find(({ status, runnerId }) => status === 'running' && runnerId === 'claude');
-      const localRunning =
-        engine.engine !== 'none' && engine.runtimes[engine.engine].running;
-      return [
-        {
-          id: 'claude',
-          name: 'Claude',
-          provider: 'claude',
-          model: 'Opus 5.6',
-          status: working ? 'running' : 'idle',
-          missionId: working?.missionId ?? null,
-          parentId: null,
-        },
-        {
-          id: 'opencode',
-          name: 'OpenCode',
-          provider: 'opencode',
-          model: null,
-          status: activePreset === 'cpu-only' ? 'offline' : 'idle',
-          missionId: null,
-          parentId: null,
-        },
-        {
-          id: 'antigravity',
-          name: 'Antigravity',
-          provider: 'antigravity',
-          model: null,
-          status: 'idle',
-          missionId: null,
-          parentId: null,
-        },
-        {
-          id: 'local-brain',
-          name: 'Local Brain',
-          provider: 'local-brain',
-          model: engine.runningModelId,
-          status: localRunning ? 'idle' : 'offline',
-          missionId: null,
-          parentId: null,
-        },
-      ];
-    },
-
-    async startLocalBrain() {
-      await delay(900);
-      ollamaRunning = true;
-      return buildEngineStatus(activePreset);
-    },
-    async stopLocalBrain() {
-      await delay(600);
-      ollamaRunning = false;
-      return buildEngineStatus(activePreset);
-    },
     async getMissionExecution(missionId) {
       await delay(80);
       return structuredClone(requireMission(missionId).execution);

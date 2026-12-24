@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { getTelemetrySnapshot, stopOllama } from '@fuse/agent-core';
+import { getTelemetrySnapshot } from '@fuse/agent-core';
 import { IPC_TELEMETRY_CHANNEL } from '@fuse/shared';
 import { app, BrowserWindow, dialog } from 'electron';
 import { openStore } from './db/index.ts';
@@ -90,11 +90,11 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// Agents, checks, and the Ollama that Fuse started must not outlive it.
+// Builds and checks must not outlive Fuse.
 app.on('will-quit', (event) => {
   if (!services) return;
   event.preventDefault();
-  const ending = Promise.allSettled([services.shutdown(), stopOllama()]);
+  const ending = services.shutdown().catch(() => {});
   services = null;
   const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS));
   void Promise.race([ending, timeout]).then(() => app.exit());

@@ -1,8 +1,8 @@
 import type {
-  AgentNode,
   AgentRun,
   AgentStreamEvent,
   DirectorDispatch,
+  FusePersonaId,
   LifecycleStage,
   MissionBrief,
   MissionEvent,
@@ -11,18 +11,19 @@ import type {
 import { Blocks, Bug, FolderPlus, SquarePlus, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { splitNote } from '../lib/code.ts';
-import { ENGINE_NAMES } from '../lib/engines.ts';
-import { MISSION_STATUS_LABELS, agentLabel, eventLabel, formatEventTimestamp } from '../lib/format.ts';
+import { MISSION_STATUS_LABELS, eventLabel, formatEventTimestamp } from '../lib/format.ts';
 import type { MissionActivity, MissionView } from '../lib/useMission.ts';
 import { CodeCard } from './CodeCard.tsx';
 import { ErrorNote } from './ErrorNote.tsx';
 import { FuseLogo } from './FuseLogo.tsx';
+import { Markdown } from './Markdown.tsx';
 import { PathText } from './PathText.tsx';
 import { StatusDot } from './StatusDot.tsx';
 import { DiffViewer } from './execution/DiffViewer.tsx';
 import { DirectorPanel } from './execution/DirectorPanel.tsx';
 import { StreamOutputCard } from './execution/StreamOutputCard.tsx';
 import { VerifyPanel } from './execution/VerifyPanel.tsx';
+import { Writing } from './personas/Writing.tsx';
 
 /** The start screen, the mission, and the command dock share one centered column. */
 export const COLUMN = 'mx-auto w-full max-w-[780px]';
@@ -71,12 +72,14 @@ function Brief({ brief: { idea, answers } }: { brief: MissionBrief }) {
   );
 }
 
-function TimelineItem({ event }: { event: MissionEvent }) {
-  const isNote = event.kind === 'message' || event.kind === 'brief' || event.kind === 'order';
+type PersonaName = (id: FusePersonaId) => string;
+
+function TimelineItem({ event, personaName }: { event: MissionEvent; personaName: PersonaName }) {
+  const isNote = ['message', 'reply', 'brief', 'order'].includes(event.kind);
   return (
     <li className={isNote ? 'space-y-2' : undefined}>
       <div className="flex items-baseline justify-between gap-6 text-dim">
-        <p>{eventLabel(event)}</p>
+        <p>{eventLabel(event, personaName)}</p>
         <time
           dateTime={new Date(event.createdAt).toISOString()}
           title={new Date(event.createdAt).toLocaleString()}
@@ -86,12 +89,13 @@ function TimelineItem({ event }: { event: MissionEvent }) {
         </time>
       </div>
       {event.kind === 'message' && <Note text={event.text} />}
+      {event.kind === 'reply' && <Markdown text={event.text} />}
       {event.kind === 'brief' && <Brief brief={event.brief} />}
       {event.kind === 'order' && (
         <>
           <Note text={event.dispatch.order} />
-          <p className="pt-2 text-dim">Director</p>
-          <p className="text-base break-words">{event.dispatch.summary}</p>
+          <p className="pt-2 text-dim">{personaName('agent')}</p>
+          <Markdown text={event.dispatch.summary} />
         </>
       )}
     </li>
@@ -125,7 +129,7 @@ interface CenterCanvasProps {
   inspectedStage: LifecycleStage | null;
   /** The git branch of the open workspace, or null when there is none to show. */
   branch: string | null;
-  agents: AgentNode[];
+  personaName: PersonaName;
   /** Null while it loads, or when it could not. */
   view: MissionView | null;
   loadError: string | null;
@@ -133,6 +137,11 @@ interface CenterCanvasProps {
   /** Events of running runs, by run. */
   live: Record<string, AgentStreamEvent[]>;
   activity: MissionActivity | null;
+  /** The message that waits for a persona's reply, or null. */
+  pendingText: string | null;
+  /** Who writes that reply. */
+  writerName: string;
+  onStopReply: () => void;
   addingWorkspace: boolean;
   onAddWorkspace: () => void;
   onStartMission: (prefillTitle: string) => void;
@@ -142,12 +151,15 @@ export function CenterCanvas({
   mission,
   inspectedStage,
   branch,
-  agents,
+  personaName,
   view,
   loadError,
   onRetry,
   live,
   activity,
+  pendingText,
+  writerName,
+  onStopReply,
   addingWorkspace,
   onAddWorkspace,
   onStartMission,
@@ -172,7 +184,7 @@ export function CenterCanvas({
     atEndRef.current = true;
     const scroller = scrollerRef.current;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [missionId, entries.length]);
+  }, [missionId, entries.length, pendingText]);
 
   // Text arrives, a diff opens, or the dock takes height: stay on the newest item.
   useEffect(() => {
@@ -274,14 +286,13 @@ export function CenterCanvas({
           ) : (
             <ol className="space-y-5">
               {entries.map((entry) => {
-                if ('event' in entry) return <TimelineItem key={`event-${entry.event.id}`} event={entry.event} />;
+                if ('event' in entry) return <TimelineItem key={`event-${entry.event.id}`} event={entry.event} personaName={personaName} />;
                 const { run } = entry;
-                const agent = agents.find(({ id }) => id === run.runnerId);
                 const dispatch = dispatches.get(run.id);
                 return (
                   <li key={run.id} className="space-y-1">
                     <StreamOutputCard
-                      runnerLabel={agent ? agentLabel(agent) : ENGINE_NAMES[run.runnerId === 'managed-api' ? 'managed-api' : 'mcp']}
+                      runnerLabel={run.runnerId === 'managed-api' ? personaName('agent') : 'Earlier engine'}
                       run={run}
                       events={(run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS}
                     />
@@ -299,6 +310,15 @@ export function CenterCanvas({
                 );
               })}
             </ol>
+          )}
+          {pendingText !== null && inspectedStage === null && (
+            <div className="mt-5 space-y-2">
+              <p className="text-dim">You</p>
+              <Note text={pendingText} />
+              <div className="pt-2">
+                <Writing name={writerName} onStop={onStopReply} />
+              </div>
+            </div>
           )}
         </section>
 

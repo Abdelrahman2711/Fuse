@@ -1,6 +1,6 @@
 import {
-  type AgentNode,
-  type LocalEngineStatus,
+  type FusePersonaConfig,
+  type FusePersonaId,
   type MissionSession,
   type MissionStatus,
   STAGE_LABELS,
@@ -11,26 +11,20 @@ import {
   CirclePause,
   Folder,
   type LucideIcon,
+  Pencil,
   Plus,
-  RefreshCw,
   Settings,
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
-import {
-  AGENT_STATUS_LABELS,
-  MISSION_STATUS_LABELS,
-  describeEngine,
-  formatIpcError,
-  formatRelativeTime,
-} from '../lib/format.ts';
+import { MISSION_STATUS_LABELS, formatIpcError, formatRelativeTime } from '../lib/format.ts';
 import { IS_MAC } from '../lib/platform.ts';
 import type { Account } from '../lib/useAuth.ts';
 import { ErrorNote } from './ErrorNote.tsx';
 import { FuseLogo } from './FuseLogo.tsx';
 import { SETTINGS_DRAWER_ID } from './SettingsDrawer.tsx';
-import { type DotState, StatusDot } from './StatusDot.tsx';
+import { StatusDot } from './StatusDot.tsx';
 
 export type SystemStatus = 'ready' | 'scanning' | 'degraded';
 
@@ -46,8 +40,6 @@ const MISSION_ICONS: Record<Exclude<MissionStatus, 'active'>, LucideIcon> = {
   completed: CircleCheck,
   failed: TriangleAlert,
 };
-
-const AGENT_DOTS: Partial<Record<AgentNode['status'], DotState>> = { running: 'active', idle: 'on' };
 
 function Section({
   title,
@@ -195,29 +187,13 @@ function MissionRow({
   );
 }
 
-function AgentRow({ agent, engineName }: { agent: AgentNode; engineName: string | null }) {
-  const isLocal = agent.provider === 'local-brain';
-  const needsAttention = agent.status === 'error' || agent.status === 'blocked';
-  // The engine is installed and only has to be started.
-  const isStandby = isLocal && agent.status === 'offline' && engineName !== null;
+function PersonaRow({ persona, working }: { persona: FusePersonaConfig; working: boolean }) {
   return (
-    <li className="row">
-      {needsAttention ? (
-        <TriangleAlert size={14} className="mx-px text-ink" />
-      ) : (
-        <StatusDot state={AGENT_DOTS[agent.status] ?? 'off'} />
-      )}
+    <li className="row" title={persona.description}>
+      <StatusDot state={working ? 'active' : 'on'} />
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="shrink-0 text-ink">{agent.name}</span>
-        <span
-          title={agent.model ?? undefined}
-          className="truncate rounded-md bg-raised px-1.5 text-micro leading-5"
-        >
-          {isLocal ? (engineName ?? 'Local') : (agent.model ?? 'Cloud')}
-        </span>
-        <span className={`ml-auto shrink-0 text-xs ${needsAttention ? 'text-ink' : ''}`}>
-          {isStandby ? 'Standby' : AGENT_STATUS_LABELS[agent.status]}
-        </span>
+        <span className="truncate text-ink">{persona.customName}</span>
+        <span className="ml-auto shrink-0 text-xs">{working ? 'Active' : persona.roleLabel}</span>
       </span>
     </li>
   );
@@ -278,14 +254,9 @@ interface LeftRailProps {
   onOpenNewMission: () => void;
   onRetryMissions: () => void;
 
-  agents: AgentNode[];
-  agentsLoading: boolean;
-  agentsError: string | null;
-  onRetryAgents: () => void;
-
-  engine: LocalEngineStatus | null;
-  engineError: string | null;
-  onShowEngine: () => void;
+  personas: FusePersonaConfig[];
+  /** The personas that are writing or building now. */
+  workingPersonas: ReadonlySet<FusePersonaId>;
 
   account: Account;
   onSignOut: () => void;
@@ -310,21 +281,13 @@ export function LeftRail({
   onDeleteMission,
   onOpenNewMission,
   onRetryMissions,
-  agents,
-  agentsLoading,
-  agentsError,
-  onRetryAgents,
-  engine,
-  engineError,
-  onShowEngine,
+  personas,
+  workingPersonas,
   account,
   onSignOut,
 }: LeftRailProps) {
-  const engineState = engine ? describeEngine(engine) : null;
-  const engineName = engine && engine.engine !== 'none' && engineState ? engineState.name : null;
-
   return (
-    <aside aria-label="Workspaces, missions, and agents" className="flex min-h-0 flex-col">
+    <aside aria-label="Workspaces, missions, and personas" className="flex min-h-0 flex-col">
       {/* 72px puts the brand on the same center line as the canvas header. */}
       <header
         className={`app-drag-region flex h-18 shrink-0 items-center gap-2 pr-3.5 ${IS_MAC ? 'pl-22' : 'pl-3.5'}`}
@@ -418,7 +381,7 @@ export function LeftRail({
                   key={mission.id}
                   name={mission.title}
                   deleteLabel="Delete mission"
-                  consequence="Stops its agent and deletes its history, worktree, and branch"
+                  consequence="Stops its build and deletes its history, worktree, and branch"
                   onDelete={() => onDeleteMission(mission.id)}
                 >
                   <MissionRow
@@ -433,55 +396,29 @@ export function LeftRail({
         </Section>
 
         <Section
-          title="Agent squad"
+          title="Personas"
           action={
             <button
               type="button"
-              onClick={onRetryAgents}
-              disabled={agentsLoading}
-              aria-label="Refresh agents"
-              title="Refresh agents"
+              popoverTarget={SETTINGS_DRAWER_ID}
+              aria-label="Rename the personas"
+              title="Rename the personas"
               className="icon-btn"
             >
-              <RefreshCw size={12} />
+              <Pencil size={12} />
             </button>
           }
         >
-          {agentsError ? (
-            <ErrorNote message={agentsError} onRetry={onRetryAgents} className="px-2 py-1.5" />
-          ) : agents.length === 0 ? (
-            <Hint>{agentsLoading ? 'Loading' : 'No agents found'}</Hint>
-          ) : (
-            <ul className="space-y-0.5">
-              {agents.map((agent) => (
-                <AgentRow key={agent.id} agent={agent} engineName={engineName} />
-              ))}
-            </ul>
-          )}
+          <ul className="space-y-0.5">
+            {personas.map((persona) => (
+              <PersonaRow key={persona.id} persona={persona} working={workingPersonas.has(persona.id)} />
+            ))}
+          </ul>
         </Section>
       </div>
 
       <footer className="px-2 pt-1 pb-3">
-        <button
-          type="button"
-          onClick={onShowEngine}
-          title="Show Local Brain"
-          className="row h-9"
-        >
-          {engineError ? (
-            <TriangleAlert size={14} className="mx-px text-ink" />
-          ) : (
-            <StatusDot state={engineState?.running ? 'on' : 'off'} />
-          )}
-          <span className="truncate">
-            {engineError
-              ? 'Local Brain unavailable'
-              : engineState
-                ? `${engineState.name} · ${engineState.status}`
-                : 'Checking Local Brain'}
-          </span>
-        </button>
-        <button type="button" popoverTarget={SETTINGS_DRAWER_ID} title="API keys and token usage" className="row h-9">
+        <button type="button" popoverTarget={SETTINGS_DRAWER_ID} title="Persona names and token usage" className="row h-9">
           <Settings size={14} className="mx-px" />
           Settings
         </button>

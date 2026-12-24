@@ -1,5 +1,6 @@
 import type { DirectorDispatch } from './director.ts';
 import type { EnginePermissionGrant } from './engine.ts';
+import type { FusePersonaId } from './fuse-network.ts';
 
 export const LIFECYCLE_STAGES = ['plan', 'spec', 'build', 'verify', 'ship'] as const;
 
@@ -20,22 +21,6 @@ export interface MissionSession {
   createdAt: number;
   /** Epoch milliseconds. */
   updatedAt: number;
-}
-
-export type AgentProvider = 'claude' | 'opencode' | 'antigravity' | 'codex' | 'local-brain';
-
-export type AgentStatus = 'offline' | 'idle' | 'running' | 'blocked' | 'error';
-
-export interface AgentNode {
-  id: string;
-  name: string;
-  provider: AgentProvider;
-  model: string | null;
-  status: AgentStatus;
-  /** The mission this agent is working on, or null when it is free. */
-  missionId: string | null;
-  /** The agent that delegated to this one, or null for a top-level agent. */
-  parentId: string | null;
 }
 
 export interface Workspace {
@@ -77,7 +62,9 @@ export type MissionEvent = MissionEventBase &
     /** Only in missions from before Fuse had specs. */
     | { kind: 'brief'; brief: MissionBrief }
     | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
+    /** From the user. */
     | { kind: 'message'; text: string }
+    | { kind: 'reply'; persona: FusePersonaId; text: string }
     | { kind: 'spec-locked' }
     | { kind: 'engine-granted'; grant: EnginePermissionGrant }
     /** An order the Director turned into the run `runId`. */
@@ -86,7 +73,6 @@ export type MissionEvent = MissionEventBase &
     | { kind: 'discarded'; branchName: string }
   );
 
-export const MISSION_TITLE_MAX_LENGTH = 200;
 export const MISSION_MESSAGE_MAX_LENGTH = 20_000;
 
 export interface UpdateMissionStageInput {
@@ -94,7 +80,7 @@ export interface UpdateMissionStageInput {
   stage: LifecycleStage;
 }
 
-export interface PostMissionMessageInput {
+export interface SendMissionMessageInput {
   missionId: string;
   /** 1 to `MISSION_MESSAGE_MAX_LENGTH` characters after trimming. */
   text: string;

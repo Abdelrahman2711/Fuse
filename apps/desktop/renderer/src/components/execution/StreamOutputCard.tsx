@@ -132,7 +132,7 @@ function Item({ item }: { item: StreamItem }) {
 }
 
 export interface StreamOutputCardProps {
-  /** For example "Claude (Opus 5.6)". */
+  /** For example "Fuse Agent". */
   runnerLabel: string;
   run: AgentRun;
   /** This run's events only, oldest first. */

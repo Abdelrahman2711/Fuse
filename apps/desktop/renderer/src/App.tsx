@@ -1,13 +1,12 @@
 import {
-  type AgentNode,
-  type BuildEngineType,
+  type FusePersonaId,
   type HardwareProfile,
   type LifecycleStage,
-  type LocalEngineStatus,
   type MissionSession,
-  type OpenCodeStatus,
   STAGE_LABELS,
+  STAGE_PERSONAS,
   type TelemetrySnapshot,
+  type TokenUsageSummary,
   type WindowAction,
   type Workspace,
 } from '@fuse/shared';
@@ -21,21 +20,20 @@ import { HardwareDrawer } from './components/HardwareDrawer.tsx';
 import { LeftRail, type SystemStatus } from './components/LeftRail.tsx';
 import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { SignIn } from './components/SignIn.tsx';
-import { BuildEngineGate } from './components/engine-gate/BuildEngineGate.tsx';
+import { BuildGate } from './components/engine-gate/BuildGate.tsx';
 import { StageGate } from './components/execution/StageGate.tsx';
 import { IdeaScreen } from './components/mentor/IdeaScreen.tsx';
 import { MentorConversation } from './components/mentor/MentorConversation.tsx';
-import { engineName, listMentorEngines, localBrainFit } from './lib/engines.ts';
-import { formatIpcError, missionLabel, missionTitle, stageState } from './lib/format.ts';
+import { formatIpcError, missionLabel, stageState } from './lib/format.ts';
 import {
   type FuseClient,
   type MockHardwarePreset,
   loadFuseClient,
 } from './lib/fuseClient.ts';
 import { type Account, useAuth } from './lib/useAuth.ts';
-import { useManagedApi } from './lib/useManagedApi.ts';
 import { useMentor } from './lib/useMentor.ts';
 import { useMission } from './lib/useMission.ts';
+import { usePersonas } from './lib/usePersonas.ts';
 
 const loading = (
   <p role="status" className="app-drag-region flex h-full items-center justify-center text-dim">
@@ -129,38 +127,21 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const [missionsError, setMissionsError] = useState<string | null>(null);
   const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
 
-  const [agents, setAgents] = useState<AgentNode[]>([]);
-  const [agentsLoading, setAgentsLoading] = useState(true);
-  const [agentsError, setAgentsError] = useState<string | null>(null);
-
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [hardwareScanning, setHardwareScanning] = useState(false);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
 
-  const [engine, setEngine] = useState<LocalEngineStatus | null>(null);
-  const [engineLoading, setEngineLoading] = useState(true);
-  const [engineError, setEngineError] = useState<string | null>(null);
-
-  const [engineSwitching, setEngineSwitching] = useState(false);
-  const [engineSwitchError, setEngineSwitchError] = useState<string | null>(null);
-
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
-  const [openCode, setOpenCode] = useState<OpenCodeStatus | null>(null);
-  const [checkingOpenCode, setCheckingOpenCode] = useState(false);
+  const [usage, setUsage] = useState<TokenUsageSummary | null>(null);
 
   /** Null until the first look at the missions, which decides whether Fuse opens with the idea screen. */
   const [ideaOpen, setIdeaOpen] = useState<boolean | null>(startWithIdea || null);
   /** The idea in progress. The command dock and the idea screen share it. */
   const [startDraft, setStartDraft] = useState('');
-  /** The mission whose approved engine the user wants to replace. */
-  const [changingEngineOf, setChangingEngineOf] = useState<string | null>(null);
-  const [granting, setGranting] = useState<BuildEngineType | null>(null);
   /** A finished stage that is open for reading. */
   const [inspected, setInspected] = useState<{ missionId: string; stage: LifecycleStage } | null>(null);
 
-  const drawerRef = useRef<HTMLElement | null>(null);
   const settingsRef = useRef<HTMLElement | null>(null);
-  const engineSectionRef = useRef<HTMLElement | null>(null);
 
   const loadWorkspaces = useCallback(async (activeClient: FuseClient) => {
     setWorkspacesLoading(true);
@@ -190,70 +171,41 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     }
   }, []);
 
-  const loadAgents = useCallback(async (activeClient: FuseClient) => {
-    setAgentsLoading(true);
-    setAgentsError(null);
+  const runHardwareScan = useCallback(async (activeClient: FuseClient) => {
+    setHardwareScanning(true);
+    setHardwareError(null);
     try {
-      const list = await activeClient.api.listAgents();
-      setAgents(list);
+      setHardware(await activeClient.api.scanHardware());
     } catch (reason: unknown) {
-      setAgentsError(formatIpcError(reason));
+      setHardwareError(formatIpcError(reason));
     } finally {
-      setAgentsLoading(false);
+      setHardwareScanning(false);
     }
   }, []);
 
-  const loadEngineStatus = useCallback(async (activeClient: FuseClient) => {
-    setEngineLoading(true);
-    setEngineError(null);
-    try {
-      const status = await activeClient.api.getLocalEngineStatus();
-      setEngine(status);
-    } catch (reason: unknown) {
-      setEngineError(formatIpcError(reason));
-    } finally {
-      setEngineLoading(false);
-    }
-  }, []);
+  const refreshUsage = useCallback(() => {
+    client.api.getTokenUsage().then(setUsage, () => {
+      // The last numbers stay. The next reply tries again.
+    });
+  }, [client]);
 
-  const runHardwareScan = useCallback(
-    async (activeClient: FuseClient, refreshDependents: boolean) => {
-      setHardwareScanning(true);
-      setHardwareError(null);
-      try {
-        const profile = await activeClient.api.scanHardware();
-        setHardware(profile);
-        if (refreshDependents) {
-          await Promise.all([loadEngineStatus(activeClient), loadAgents(activeClient)]);
-        }
-      } catch (reason: unknown) {
-        setHardwareError(formatIpcError(reason));
-      } finally {
-        setHardwareScanning(false);
-      }
-    },
-    [loadAgents, loadEngineStatus],
-  );
-
-  /** The list and the squad follow the mission that is open. A failed refresh keeps what is shown. */
+  /** The list and the token count follow the mission that is open. A failed refresh keeps what is shown. */
   const handleMissionChange = useCallback(
     (updated: MissionSession | null) => {
-      if (updated) {
-        setMissions((prev) => prev.map((known) => (known.id === updated.id ? updated : known)));
-        return;
-      }
-      client.api.listMissions().then(setMissions, () => {});
-      client.api.listAgents().then(setAgents, () => {});
+      refreshUsage();
+      if (updated) setMissions((prev) => prev.map((known) => (known.id === updated.id ? updated : known)));
+      else client.api.listMissions().then(setMissions, () => {});
     },
-    [client],
+    [client, refreshUsage],
   );
-  const { view, loadError, reload, activity, actionError, live, actions } = useMission(
+  const { view, loadError, reload, activity, actionError, pendingText, live, actions } = useMission(
     client.api,
     selectedMissionId,
     handleMissionChange,
   );
   const mentor = useMentor(client.api, selectedMissionId, handleMissionChange);
-  const managedApi = useManagedApi(client.api.managedApi);
+  const { personas, personaOf, rename, resetNames } = usePersonas(client.api.personas);
+  const personaName = useCallback((id: FusePersonaId) => personaOf(id).customName, [personaOf]);
 
   // Initial data hydration + telemetry subscription with guaranteed cleanup.
   useEffect(() => {
@@ -263,14 +215,13 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
 
     void loadWorkspaces(client);
     void loadMissions(client);
-    void runHardwareScan(client, false);
-    void loadEngineStatus(client);
-    void loadAgents(client);
+    void runHardwareScan(client);
+    refreshUsage();
 
     return () => {
       unsubscribe();
     };
-  }, [client, loadAgents, loadEngineStatus, loadMissions, loadWorkspaces, runHardwareScan]);
+  }, [client, loadMissions, loadWorkspaces, refreshUsage, runHardwareScan]);
 
   const refreshBranches = useCallback(() => {
     client.api.listWorkspaces().then(
@@ -328,8 +279,9 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     );
   }, [handleAddWorkspace, handleOpenWorkspace]);
 
-  async function handleStart(idea: string, workspacePath: string): Promise<void> {
-    const { mission } = await client.api.startMentor({ title: missionTitle(idea), idea, workspacePath });
+  async function handleStart(text: string, workspacePath: string): Promise<void> {
+    const { mission } = await client.api.startMentor({ text, workspacePath });
+    refreshUsage();
     setMissions((prev) => [mission, ...prev]);
     setSelectedMissionId(mission.id);
     setStartDraft('');
@@ -338,49 +290,19 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
 
   const handleRescanHardware = useCallback(() => {
     if (hardwareScanning) return;
-    void runHardwareScan(client, true);
+    void runHardwareScan(client);
   }, [client, hardwareScanning, runHardwareScan]);
 
   const handleChangeMockPreset = useCallback(
     (preset: MockHardwarePreset) => {
       client.setMockPreset?.(preset);
       setMockPreset(preset);
-      void runHardwareScan(client, true);
+      void runHardwareScan(client);
     },
     [client, runHardwareScan],
   );
 
-  const handleRefreshEngine = useCallback(() => {
-    void loadEngineStatus(client);
-    void loadAgents(client);
-  }, [client, loadAgents, loadEngineStatus]);
-
-  const handleSwitchEngine = useCallback(
-    async (on: boolean) => {
-      setEngineSwitching(true);
-      setEngineSwitchError(null);
-      try {
-        setEngine(await (on ? client.api.startLocalBrain() : client.api.stopLocalBrain()));
-        void loadAgents(client);
-      } catch (reason: unknown) {
-        setEngineSwitchError(formatIpcError(reason));
-      } finally {
-        setEngineSwitching(false);
-      }
-    },
-    [client, loadAgents],
-  );
-
-  const handleShowEngine = useCallback(() => {
-    const drawer = drawerRef.current;
-    if (!drawer) return;
-    if (!drawer.matches(':popover-open')) drawer.showPopover();
-    engineSectionRef.current?.scrollIntoView({ behavior: 'auto', block: 'nearest' });
-    engineSectionRef.current?.focus({ preventScroll: true });
-  }, []);
-
   const selectedMission = missions.find((m) => m.id === selectedMissionId) ?? null;
-  const buildEngine = view?.execution.buildEngine ?? null;
   const screen = chooseScreen();
 
   /** What the canvas shows for the open mission. The main process enforces the same order. */
@@ -390,26 +312,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     if (selectedMission.status === 'completed') return 'work';
     if (mentor.session === null || mentor.session.spec.lockedAt === null) return 'talk';
     if (view === null) return 'work';
-    return buildEngine === null || changingEngineOf === selectedMission.id ? 'gate' : 'work';
+    return view.execution.buildEngine === null ? 'gate' : 'work';
   }
-
-  const checkOpenCode = useCallback(async () => {
-    setCheckingOpenCode(true);
-    try {
-      setOpenCode(await client.api.checkOpenCode());
-    } catch {
-      setOpenCode(null);
-    } finally {
-      setCheckingOpenCode(false);
-    }
-  }, [client]);
-
-  // The gate shows what is on this PC now. This looks at PATH and at Ollama's address, and starts nothing.
-  useEffect(() => {
-    if (screen !== 'gate') return;
-    void checkOpenCode();
-    void loadEngineStatus(client);
-  }, [screen, checkOpenCode, client, loadEngineStatus]);
 
   /** `prefix` starts the idea, unless the user has already written one. */
   function handleOpenIdea(prefix = ''): void {
@@ -436,7 +340,6 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
       if (activeWorkspace) setSelectedWorkspacePath(activeWorkspace.path);
       setSelectedMissionId(next?.id ?? null);
     }
-    void loadAgents(client);
   }
 
   async function handleDeleteWorkspace(path: string): Promise<void> {
@@ -445,12 +348,11 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     setWorkspaces(await client.api.deleteWorkspace(path));
     setMissions((prev) => prev.filter(({ workspacePath }) => workspacePath !== path));
     if (path === activeWorkspace?.path) handleOpenWorkspace(next?.path ?? '');
-    void loadAgents(client);
   }
 
   const stage = selectedMission?.stage ?? 'plan';
   const spec = mentor.session?.spec ?? null;
-  // At the engine gate, the locked spec can be read too.
+  // Before the build is allowed, the locked spec can be read too.
   const canInspect = (wanted: LifecycleStage, mission: MissionSession) =>
     stageState(wanted, mission) === 'done' || (wanted === 'spec' && screen === 'gate');
   const inspectedStage =
@@ -462,19 +364,26 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const readsTalk = spec !== null && (inspectedStage === 'plan' || inspectedStage === 'spec');
   const activeRun = view?.execution.runs.find((run) => run.status === 'running') ?? null;
   const branch = view?.execution.worktree?.branchName ?? activeWorkspace?.branch ?? null;
-  const engineLabel = screen === 'work' && stage === 'build' && buildEngine ? engineName(buildEngine.config) : null;
-  const mentorEngines = listMentorEngines(agents, engine, managedApi.keys);
+  const stagePersona = personaOf(STAGE_PERSONAS[stage]);
+  const answering = pendingText !== null || activity === 'starting';
+
+  /** Runs go on in missions that are not open, so look at every run that is not over. */
+  const isBuilding =
+    activeRun !== null ||
+    Object.values(live).some((events) => !['done', 'error', undefined].includes(events.at(-1)?.type));
+  const workingPersonas = new Set<FusePersonaId>([
+    ...(mentor.pending !== null ? (['mentor'] as const) : []),
+    ...(answering ? [stagePersona.id] : []),
+    ...(isBuilding ? (['agent'] as const) : []),
+  ]);
 
   function describeSend(): string {
     if (selectedMission === null) return 'Opens a new mission';
-    if (activeRun) return `${engineLabel ?? 'The engine'} is working`;
-    if (activity === 'starting' && buildEngine?.config.engine === 'managed-api') return 'The Director is planning';
-    return engineLabel ? `Runs ${engineLabel}` : 'Saves a note';
+    if (activeRun) return `${stagePersona.customName} is building`;
+    return stage === 'build' ? 'Answers, or builds what you ask for' : 'Answers. Nothing runs';
   }
 
-  const hasPanelError = Boolean(
-    workspacesError || missionsError || agentsError || hardwareError || engineError,
-  );
+  const hasPanelError = Boolean(workspacesError || missionsError || hardwareError);
   const systemStatus: SystemStatus = hasPanelError
     ? 'degraded'
     : hardwareScanning
@@ -490,12 +399,14 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
           workspaces={workspaces}
           initialWorkspacePath={activeWorkspace?.path ?? null}
           onAddWorkspace={handleAddWorkspace}
+          mentorName={personaName('mentor')}
           onStart={handleStart}
+          onCancel={() => void client.api.cancelReply(null)}
           onLeave={() => setIdeaOpen(false)}
           onControlWindow={onControlWindow}
         />
       )}
-      {/* Hidden and not removed, so drafts and running engines stay as they are behind the idea screen. */}
+      {/* Hidden and not removed, so drafts and running work stay as they are behind the idea screen. */}
       <div hidden={ideaOpen} className="grid h-full grid-cols-[248px_minmax(0,1fr)]">
         <LeftRail
           systemStatus={systemStatus}
@@ -516,13 +427,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
           onDeleteMission={handleDeleteMission}
           onOpenNewMission={() => handleOpenIdea()}
           onRetryMissions={() => void loadMissions(client)}
-          agents={agents}
-          agentsLoading={agentsLoading}
-          agentsError={agentsError}
-          onRetryAgents={() => void loadAgents(client)}
-          engine={engine}
-          engineError={engineError}
-          onShowEngine={handleShowEngine}
+          personas={personas}
+          workingPersonas={workingPersonas}
           account={account}
           onSignOut={onSignOut}
         />
@@ -539,9 +445,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             onInspectStage={inspectStage}
             telemetry={telemetry}
             hardware={hardware}
-            engine={engine}
-            hardwareFailed={Boolean(hardwareError || engineError)}
-            usage={managedApi.keys?.length || managedApi.usage?.dailyTotalTokens ? managedApi.usage : null}
+            hardwareFailed={hardwareError !== null}
+            usage={usage?.dailyTotalTokens ? usage : null}
             onOpenUsage={() => settingsRef.current?.showPopover()}
             onControlWindow={onControlWindow}
           />
@@ -550,6 +455,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             <div className="min-h-0 flex-1">
               <MentorConversation
                 session={mentor.session}
+                persona={personaOf('mentor')}
                 readOnlyStage={inspectedStage === 'plan' || inspectedStage === 'spec' ? inspectedStage : null}
                 draft={mentor.draft}
                 onChangeDraft={mentor.changeDraft}
@@ -557,10 +463,6 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
                 pendingText={mentor.pending}
                 busy={mentor.busy}
                 onCancel={mentor.cancel}
-                engineOptions={mentorEngines}
-                onChooseEngine={(chosen) =>
-                  mentor.chooseEngine(mentorEngines.find((option) => option.engine === chosen)?.config ?? null)
-                }
                 onLock={mentor.lock}
                 error={mentor.error}
               />
@@ -577,28 +479,17 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             </div>
           ) : selectedMission && screen === 'gate' ? (
             <div className="min-h-0 flex-1">
-              <BuildEngineGate
+              <BuildGate
                 key={selectedMission.id}
                 title={selectedMission.title}
-                suggestedCommand={agents.some(({ id, status }) => id === 'claude' && status !== 'offline') ? 'claude' : ''}
-                openCode={openCode}
-                checkingOpenCode={checkingOpenCode}
-                onCheckOpenCode={() => void checkOpenCode()}
-                hardware={hardware}
-                ollama={engine?.runtimes.ollama ?? null}
-                localBrain={engine && localBrainFit(engine)}
-                apiKeys={managedApi.keys}
+                agentName={personaName('agent')}
                 onViewSpec={() => inspectStage('spec')}
-                onGrant={(config, permissions) => {
-                  setGranting(config.engine);
-                  void actions.grant(config, permissions).then((granted) => {
-                    setGranting(null);
-                    if (!granted) return;
-                    setChangingEngineOf(null);
-                    refreshBranches();
+                onGrant={(permissions) => {
+                  void actions.grant(permissions).then((granted) => {
+                    if (granted) refreshBranches();
                   });
                 }}
-                granting={activity === 'granting' ? granting : null}
+                granting={activity === 'granting'}
                 error={actionError}
               />
             </div>
@@ -607,37 +498,34 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
               mission={selectedMission}
               inspectedStage={inspectedStage}
               branch={branch}
-              agents={agents}
+              personaName={personaName}
               view={view}
               loadError={loadError}
               onRetry={reload}
               live={live}
               activity={activity}
+              pendingText={pendingText}
+              writerName={stagePersona.customName}
+              onStopReply={actions.cancelReply}
               addingWorkspace={addingWorkspace}
               onAddWorkspace={handleAddWorkspaceQuiet}
               onStartMission={handleOpenIdea}
             />
           )}
 
-          {selectedMission && (inspectedStage || (screen === 'gate' && buildEngine)) && (
+          {selectedMission && inspectedStage && (
             <div className="shrink-0 px-6 pt-2 pb-6">
               <section aria-label="Finished stage" className={`card flex items-center gap-2 p-2 pl-4 ${COLUMN}`}>
                 <p role="status" className="mr-auto text-dim">
-                  {inspectedStage
-                    ? `${STAGE_LABELS[inspectedStage]} is done. You can read it here, not change it`
-                    : buildEngine && `${engineName(buildEngine.config)} stays the engine until you approve another one`}
+                  {STAGE_LABELS[inspectedStage]} is done. You can read it here, not change it
                 </p>
-                <button
-                  type="button"
-                  onClick={() => (inspectedStage ? setInspected(null) : setChangingEngineOf(null))}
-                  className="btn"
-                >
-                  {inspectedStage && screen === 'gate' ? 'Back to the build engines' : `Back to ${STAGE_LABELS[stage]}`}
+                <button type="button" onClick={() => setInspected(null)} className="btn">
+                  {screen === 'gate' ? 'Back to the permission' : `Back to ${STAGE_LABELS[stage]}`}
                 </button>
               </section>
             </div>
           )}
-          {/* Hidden and not removed, so a commit message or a note in progress is still there afterwards. */}
+          {/* Hidden and not removed, so a commit message or a draft is still there afterwards. */}
           <div
             hidden={inspectedStage !== null || screen === 'talk' || screen === 'gate'}
             className="contents"
@@ -650,44 +538,46 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
                 activity={activity}
                 error={actionError}
                 actions={actions}
+                agentName={personaName('agent')}
               />
             )}
 
-            <CommandDock
-              mission={selectedMission}
-              engine={engineLabel}
-              onChangeEngine={() => setChangingEngineOf(selectedMissionId)}
-              branch={branch}
-              hint={describeSend()}
-              startDraft={startDraft}
-              onChangeStartDraft={setStartDraft}
-              onStartMission={() => handleOpenIdea()}
-              onSend={(text) => (engineLabel ? actions.order(text) : actions.note(text))}
-              busy={activity !== null}
-              running={activeRun !== null}
-              stopping={activity === 'stopping'}
-              onStop={() => {
-                if (activeRun) void actions.stop(activeRun.id);
-              }}
-            />
+            {selectedMission?.status !== 'completed' && (
+              <CommandDock
+                mission={selectedMission}
+                persona={selectedMission && stagePersona}
+                branch={branch}
+                hint={describeSend()}
+                startDraft={startDraft}
+                onChangeStartDraft={setStartDraft}
+                onStartMission={() => handleOpenIdea()}
+                onSend={stage === 'build' ? actions.tellAgent : actions.tellBot}
+                busy={activity !== null}
+                working={activeRun !== null || answering}
+                stopping={activity === 'stopping'}
+                onStop={() => {
+                  if (activeRun) void actions.stop(activeRun.id);
+                  else actions.cancelReply();
+                }}
+              />
+            )}
           </div>
         </div>
 
-        <SettingsDrawer drawerRef={settingsRef} managedApi={managedApi} />
+        <SettingsDrawer
+          drawerRef={settingsRef}
+          personas={personas}
+          personaName={personaName}
+          onRename={rename}
+          onResetNames={resetNames}
+          usage={usage}
+          onRefreshUsage={refreshUsage}
+        />
         <HardwareDrawer
-          drawerRef={drawerRef}
           hardware={hardware}
           hardwareScanning={hardwareScanning}
           hardwareError={hardwareError}
           onRescanHardware={handleRescanHardware}
-          engine={engine}
-          engineLoading={engineLoading}
-          engineError={engineError}
-          onRefreshEngine={handleRefreshEngine}
-          engineSwitching={engineSwitching}
-          engineSwitchError={engineSwitchError}
-          onSwitchEngine={(on) => void handleSwitchEngine(on)}
-          engineSectionRef={engineSectionRef}
           telemetry={telemetry}
           mockControls={
             import.meta.env.DEV && client.isMock ? (

@@ -1,4 +1,3 @@
-export { listAgents } from './agents.ts';
 export { listProjectFiles, readGitBranch } from './git.ts';
 export {
   type WorktreeRecord,
@@ -12,22 +11,17 @@ export {
   worktreeDirectory,
 } from './git/worktree-manager.ts';
 export { findExecutable } from './cli.ts';
-export { askForPlan, directOrder, type WorkspaceSummary } from './director/prompt-director.ts';
+export { directOrder, type WorkspaceSummary } from './director/prompt-director.ts';
 export { scanHardware } from './local-brain/hardware.ts';
 export { getLocalEngineStatus } from './local-brain/status.ts';
+export { renderMissionSpec } from './mentor/spec-markdown.ts';
+export { createMissionSpec, lockMissionSpec } from './mentor/spec-state.ts';
 export {
-  createMentorEngine,
-  createMissionSpec,
-  lockMissionSpec,
-  type MentorEngine,
-  type MentorProvider,
-  renderMissionSpec,
-} from './mentor/mentor-engine.ts';
-export {
-  createManagedApiKeyPool,
-  createManagedApiProvider,
-  type ManagedApiProvider,
-} from './providers/managed-api-provider.ts';
+  type AskPersona,
+  createProxyClient,
+  type PersonaReply,
+  type PersonaRequest,
+} from './providers/fuse-proxy-client.ts';
 export { createClaudeRunner } from './runners/claude-runner.ts';
 export { createCommandRunner, isClaudeCommand, locateCommand } from './runners/command-runner.ts';
 export { createManagedRunner } from './runners/managed-runner.ts';

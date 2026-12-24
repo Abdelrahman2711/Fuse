@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import {
   type AgentRunner,
-  askForPlan,
+  type AskPersona,
   createWorktree,
   describeWorktree,
   directOrder,
@@ -17,43 +17,43 @@ import {
   worktreeDirectory,
 } from '@fuse/agent-core';
 import {
-  type AgentRunnerId,
   type AgentStreamEvent,
   type DirectorDispatchResult,
-  type EngineConfig,
   type FileDiffSummary,
   type GrantEnginePermissionInput,
   type LifecycleStage,
   MISSION_MESSAGE_MAX_LENGTH,
   type MissionExecution,
   type MissionSession,
+  type ProxyChatMessage,
+  type ProxySessionState,
   type SendDirectorOrderInput,
+  type SendMissionMessageInput,
   STAGE_LABELS,
   stageBlocker,
   type VerifyResult,
   type WorktreeInfo,
 } from '@fuse/shared';
 import type { Store } from './db/index.ts';
-import { readEngineConfig, requireBuildEngine, requireInstalled } from './engines.ts';
-import type { PlanRequest } from './managed-api.ts';
+import { requireBuildEngine } from './engines.ts';
 import { requireText } from './text.ts';
 
 const PROJECT_FILES_MAX = 400;
-const PLAN_TIMEOUT_MS = 90_000;
+const CANCELLED = 'The message was cancelled.';
+/** Goes into "Wait until ..." while a persona writes. */
+const REPLYING = 'the reply is here';
 
 interface ExecutionOptions {
   store: Store;
   /** Sends a run event to the page. */
   send(event: AgentStreamEvent): void;
-  /** Rejects with a readable Error when the engine cannot run now. */
-  createRunner(config: EngineConfig): Promise<AgentRunner>;
-  /** Writes the Director's plan with the managed API. */
-  planOrder(request: PlanRequest): Promise<string>;
+  /** Writes the code of a build. */
+  runner: AgentRunner;
+  ask: AskPersona;
 }
 
 interface ActiveRun {
   missionId: string;
-  runnerId: AgentRunnerId;
   controller: AbortController;
   /** Settles once the run is on record as ended. */
   ended: Promise<void>;
@@ -61,15 +61,15 @@ interface ActiveRun {
 
 /**
  * Runs agents, checks, and git for missions, and keeps the stage gates. Knows nothing about Electron.
- * Nothing here starts a program or reads a project before the user has approved the mission's build engine.
+ * Nothing here starts a program or reads a project before the user has allowed the mission to build.
  */
-export function createExecution({ store, send, createRunner, planOrder }: ExecutionOptions) {
+export function createExecution({ store, send, runner, ask }: ExecutionOptions) {
   const activeRuns = new Map<string, ActiveRun>();
   /** What each mission is busy with. Two things at once could edit or delete the same files. */
   const busy = new Map<string, string>();
-  /** Running checks and plans, by mission. */
+  /** Running checks and replies, by mission. */
   const checks = new Map<string, AbortController>();
-  /** Checks and git work in progress, by mission. They must end before Fuse quits. */
+  /** Checks, replies, and git work in progress, by mission. They must end before Fuse quits. */
   const pending = new Map<string, Promise<unknown>>();
 
   store.failInterruptedRuns();
@@ -83,20 +83,30 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
 
   async function exclusively<T>(missionId: string, activity: string, work: () => Promise<T>): Promise<T> {
     const release = claim(missionId, activity);
-    const working = work().finally(() => {
-      pending.delete(missionId);
-      release();
-    });
-    pending.set(missionId, working);
-    return working;
+    return track(missionId, work().finally(release));
   }
 
-  /** Stops the mission's run and checks, and waits for them and for git to end. */
+  /** Lets `stopWork` and `shutdown` wait for the work. */
+  async function track<T>(missionId: string, working: Promise<T>): Promise<T> {
+    pending.set(missionId, working);
+    try {
+      return await working;
+    } finally {
+      pending.delete(missionId);
+    }
+  }
+
+  /** Stops the mission's run, checks, and reply, and waits for them and for git to end. */
   async function stopWork(missionId: string): Promise<void> {
-    checks.get(missionId)?.abort();
-    const runs = [...activeRuns.values()].filter((run) => run.missionId === missionId);
-    for (const { controller } of runs) controller.abort();
-    await Promise.allSettled([...runs.map(({ ended }) => ended), pending.get(missionId)]);
+    const listWork = () => {
+      const runs = [...activeRuns.values()].filter((run) => run.missionId === missionId);
+      for (const { controller } of runs) controller.abort();
+      checks.get(missionId)?.abort();
+      const work = pending.get(missionId);
+      return [...runs.map(({ ended }) => ended), ...(work ? [work] : [])];
+    };
+    // An order that has its reply can still start a run, which then has to end too.
+    for (let work = listWork(); work.length > 0; work = listWork()) await Promise.allSettled(work);
     const current = busy.get(missionId);
     if (current) throw new Error(`Wait until ${current}.`);
   }
@@ -107,8 +117,8 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
     return mission;
   }
 
-  /** The engine the user approved for the mission. Rejects without one. */
-  const requireEngine = (missionId: string) => requireBuildEngine(store.getEngine(missionId, 'build'));
+  /** What the user allowed for the mission. Rejects without a permission to build. */
+  const requireEngine = (missionId: string) => requireBuildEngine(store.getEngine(missionId));
 
   /** The mission's worktree, created when there is none yet. */
   async function ensureWorktree(mission: MissionSession): Promise<{ record: WorktreeRecord | null; created: boolean }> {
@@ -134,7 +144,7 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
   async function getExecution(missionId: string): Promise<MissionExecution> {
     store.getMission(missionId);
     const record = store.getWorktree(missionId);
-    const buildEngine = store.getEngine(missionId, 'build');
+    const buildEngine = store.getEngine(missionId);
     const unread = record && { ...record, dirtyFilesCount: 0 };
     const [worktree, verified] = await Promise.all([
       // A worktree that was deleted outside Fuse must not keep the mission from opening.
@@ -184,40 +194,90 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
     };
   }
 
-  /** The Director's plan, or null when no model could write one. The order then goes out without it. */
-  async function plan(missionId: string, prompt: string): Promise<string | null> {
+  /** What the personas see of the project: names and check results, and nothing without the permission to build. */
+  async function readSession(mission: MissionSession): Promise<ProxySessionState> {
+    const saved = store.getSpec(mission.id);
+    if (!saved) throw new Error('This mission has no spec.');
+    const state = { stage: mission.stage, spec: saved.spec, files: [], changedFiles: [], checks: [] };
+    if (!store.getEngine(mission.id)) return state;
+    const record = store.getWorktree(mission.id);
+    const [files, changes] = await Promise.all([
+      listProjectFiles(await workingDirectory(mission, record), PROJECT_FILES_MAX),
+      record ? getDiff(record) : [],
+    ]);
+    const checks = store.getVerification(mission.id)?.results ?? [];
+    return { ...state, files, changedFiles: changes.map(({ path }) => path), checks };
+  }
+
+  /** What was said since the lock, for the personas. */
+  const readTalk = (missionId: string): ProxyChatMessage[] =>
+    store.listMissionEvents(missionId).flatMap((event): ProxyChatMessage[] => {
+      if (event.kind === 'message') return [{ role: 'user', content: event.text }];
+      if (event.kind === 'reply') return [{ role: 'assistant', content: event.text }];
+      if (event.kind !== 'order') return [];
+      const { order, summary } = event.dispatch;
+      return [{ role: 'user', content: order }, { role: 'assistant', content: summary }];
+    });
+
+  /** Asks a persona for one reply. */
+  async function askAbout(mission: MissionSession, taskType: 'direct' | 'verify' | 'ship', text: string) {
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(PLAN_TIMEOUT_MS)]);
-    const planning = planOrder({ missionId, prompt, signal });
-    checks.set(missionId, controller);
-    pending.set(missionId, planning);
+    const asking = readSession(mission).then((sessionState) =>
+      ask({
+        missionId: mission.id,
+        persona: taskType === 'direct' ? 'agent' : 'bot',
+        taskType,
+        messages: [...readTalk(mission.id), { role: 'user', content: text }],
+        sessionState,
+        signal: controller.signal,
+      }),
+    );
+    checks.set(mission.id, controller);
     try {
-      return (await planning).trim() || null;
-    } catch {
-      if (controller.signal.aborted) throw new Error('The order was cancelled.');
-      return null;
+      const answer = await asking;
+      if (controller.signal.aborted) throw new Error(CANCELLED);
+      return answer;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error(CANCELLED, { cause: error });
+      throw error;
     } finally {
-      checks.delete(missionId);
-      pending.delete(missionId);
+      checks.delete(mission.id);
     }
   }
 
-  /** Turns an order into a prompt for the approved engine, and starts it. */
-  async function sendOrder({ missionId, order }: SendDirectorOrderInput): Promise<DirectorDispatchResult> {
-    const text = requireText(order, 'The order', MISSION_MESSAGE_MAX_LENGTH);
-    const mission = requireOpen(missionId);
-    if (mission.stage === 'verify' || mission.stage === 'ship') {
-      throw new Error(`Go back to ${STAGE_LABELS.build} to change the code.`);
-    }
-    const saved = store.getSpec(missionId);
-    if (!saved || saved.spec.lockedAt === null) throw new Error('Lock the spec first.');
-    const { config } = requireEngine(missionId);
-    const release = claim(missionId, 'the run ends');
+  /** Talks to Fuse Agent, and starts the build when the message asks for one. */
+  async function sendOrder(input: SendDirectorOrderInput): Promise<DirectorDispatchResult> {
+    const release = claim(input.missionId, REPLYING);
+    return track(input.missionId, handleOrder(input, release));
+  }
+
+  /** Calls `release` when no run starts, and otherwise when the run ends. */
+  async function handleOrder(
+    { missionId, order, startsBuild }: SendDirectorOrderInput,
+    release: () => void,
+  ): Promise<DirectorDispatchResult> {
     let started = false;
     try {
-      const runner = await createRunner(config);
+      const text = requireText(order, 'The message', MISSION_MESSAGE_MAX_LENGTH);
+      const mission = requireOpen(missionId);
+      if (mission.stage === 'verify' || mission.stage === 'ship') {
+        throw new Error(`Go back to ${STAGE_LABELS.build} to change the code.`);
+      }
+      const saved = store.getSpec(missionId);
+      if (!saved || saved.spec.lockedAt === null) throw new Error('Lock the spec first.');
+      const { config } = requireEngine(missionId);
+      const answer = await askAbout(mission, 'direct', text).catch((error: unknown) => {
+        // The button builds in any case. Without a plan, the order alone has to do.
+        if (startsBuild && !(error instanceof Error && error.message === CANCELLED)) return null;
+        throw error;
+      });
+      if (answer && answer.buildPlan === null && !startsBuild) {
+        store.addExchange(missionId, text, 'agent', answer.reply);
+        return { dispatched: false, reply: answer.reply };
+      }
+      busy.set(missionId, 'the run ends');
       const warning = await runner.preflight();
-      if (warning) return { dispatched: false, warning };
+      if (warning) throw new Error(warning.message);
 
       const { record, created } = await ensureWorktree(mission);
       const cwd = await workingDirectory(mission, record);
@@ -226,16 +286,16 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
         listProjectFiles(cwd, PROJECT_FILES_MAX),
         record ? getDiff(record) : [],
       ]);
-      const input = {
+      const directed = directOrder({
         order: text,
         ...saved,
         workspace: { files, branch: record?.branchName ?? null, changedFiles: changes.map(({ path }) => path) },
         engine: config.engine,
         failedChecks: (store.getVerification(missionId)?.results ?? []).filter(({ passed }) => !passed),
-      };
-      // The other engines have tools and plan for themselves.
-      const steps = config.engine === 'managed-api' ? await plan(missionId, askForPlan(input)) : null;
-      const dispatch = directOrder({ ...input, plan: steps });
+        plan: answer?.buildPlan ?? null,
+      });
+      // In a conversation, the user reads the persona's own words.
+      const dispatch = answer && !startsBuild ? { ...directed, summary: answer.reply } : directed;
 
       const run = store.startRun(missionId, runner.id, dispatch);
       const controller = new AbortController();
@@ -268,7 +328,7 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
           const last = recorder.finish();
           if (last) send(last);
         });
-      activeRuns.set(run.id, { missionId, runnerId: runner.id, controller, ended });
+      activeRuns.set(run.id, { missionId, controller, ended });
       started = true;
       return { dispatched: true, dispatch, run };
     } finally {
@@ -280,12 +340,29 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
     getExecution,
     sendOrder,
 
-    /** Records the user's approval of a build engine. The page offers it, and only the user can give it. */
-    async grantEngine({ missionId, config, permissions }: GrantEnginePermissionInput): Promise<MissionSession> {
+    /** Talks to Fuse Bot about the checks and the way to ship. Nothing runs. */
+    async sendMessage({ missionId, text }: SendMissionMessageInput): Promise<void> {
+      const message = requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH);
       const mission = requireOpen(missionId);
+      const { stage } = mission;
+      if (stage !== 'verify' && stage !== 'ship') throw new Error(`Move the mission to ${STAGE_LABELS.verify} first.`);
+      return exclusively(missionId, REPLYING, async () => {
+        const { reply } = await askAbout(mission, stage, message);
+        store.addExchange(missionId, message, 'bot', reply);
+      });
+    },
+
+    /** Does nothing when no persona is writing in the mission. */
+    async cancelReply(missionId: string): Promise<void> {
+      if (busy.get(missionId) !== REPLYING) return;
+      checks.get(missionId)?.abort();
+      await pending.get(missionId)?.catch(() => {});
+    },
+
+    /** Records the user's permission to build. The page offers it, and only the user can give it. */
+    async grantEngine({ missionId, permissions }: GrantEnginePermissionInput): Promise<MissionSession> {
+      requireOpen(missionId);
       if (store.getSpec(missionId)?.spec.lockedAt == null) throw new Error('Lock the spec first.');
-      if (mission.stage === 'ship') throw new Error(`Go back to ${STAGE_LABELS.verify} to change the engine.`);
-      const known = readEngineConfig(config);
       const allowed = {
         allowWorkspaceRW: permissions?.allowWorkspaceRW === true,
         allowGitWorktree: permissions?.allowGitWorktree === true,
@@ -294,22 +371,15 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
       if (!allowed.allowWorkspaceRW || !allowed.allowGitWorktree || !allowed.allowTerminal) {
         throw new Error('A build needs all three permissions.');
       }
-      return exclusively(missionId, 'the engine is connected', async () => {
-        await requireInstalled(known, store);
-        store.grantEngine(missionId, 'build', known, allowed);
-        return store.getMission(missionId);
-      });
+      claim(missionId, 'the permission is saved')();
+      store.grantEngine(missionId, { engine: 'managed-api' }, allowed);
+      return store.getMission(missionId);
     },
 
     async cancelRun(runId: string): Promise<void> {
       const active = activeRuns.get(runId);
       active?.controller.abort();
       await active?.ended;
-    },
-
-    /** The mission a runner works on now, or null. */
-    missionOf(runnerId: AgentRunnerId | string): string | null {
-      return [...activeRuns.values()].find((run) => run.runnerId === runnerId)?.missionId ?? null;
     },
 
     async updateStage(missionId: string, stage: LifecycleStage): Promise<MissionSession> {
@@ -332,7 +402,7 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
     async getDiff(missionId: string): Promise<FileDiffSummary[]> {
       store.getMission(missionId);
       const record = store.getWorktree(missionId);
-      return record && store.getEngine(missionId, 'build') ? getDiff(record) : [];
+      return record && store.getEngine(missionId) ? getDiff(record) : [];
     },
 
     async runVerify(missionId: string): Promise<VerifyResult[]> {
@@ -427,5 +497,3 @@ export function createExecution({ store, send, createRunner, planOrder }: Execut
     },
   };
 }
-
-export type Execution = ReturnType<typeof createExecution>;

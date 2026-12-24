@@ -1,10 +1,10 @@
 # Fuse agent rules
 
-Fuse is an Electron desktop app that acts as a technical co-founder: a Mentor that turns an idea into a locked spec, and a Director that briefs the engine that builds it. The product blueprint is in [docs/PRD.md](docs/PRD.md).
+Fuse is an Electron desktop app that acts as a technical co-founder with three personas: Fuse Mentor turns an idea into a locked spec, Fuse Agent builds it, and Fuse Bot explains the checks and gets it ready to ship. The models behind them are reached through one Cloudflare Worker, `services/fuse-proxy`. The product blueprint is in [docs/PRD.md](docs/PRD.md).
 
 ## Stack
 
-npm workspaces, Electron with electron-vite, TypeScript (strict), React, Vite, Tailwind CSS v4. SQLite (`node:sqlite`) for local persistence. Use npm, not pnpm or yarn. Node 22.18 or later is required.
+npm workspaces, Electron with electron-vite, TypeScript (strict), React, Vite, Tailwind CSS v4. SQLite (`node:sqlite`) for local persistence. The proxy is a Cloudflare Worker, deployed with wrangler. Use npm, not pnpm or yarn. Node 22.18 or later is required.
 
 ## Commands
 
@@ -17,8 +17,11 @@ Run these from the repo root.
 | `npm run build` | Build main, preload, and renderer into `apps/desktop/out/` |
 | `npm run typecheck` | Typecheck every workspace |
 | `npm test` | Run tests with Node's built-in test runner (`*.test.ts`) |
+| `npm run dev -w services/fuse-proxy` | Run the proxy on this PC, with test keys from `services/fuse-proxy/.dev.vars` |
+| `npm run deploy -w services/fuse-proxy` | Deploy the proxy. Only the user does this |
+| `node scripts/upload-keys-to-cloudflare.mjs "<file>"` | Upload the key list to the proxy's secrets. Only the user does this |
 
-Sign-in needs `apps/desktop/.env`. Copy `.env.example` and fill in the project URL and the public anon key. Never put a service role key or an OAuth client secret in Fuse: everything named `VITE_*` ships inside the app.
+Fuse needs `apps/desktop/.env`. Copy `.env.example` and fill in the Supabase project URL, the public anon key, and the proxy's URL. Never put a service role key, an OAuth client secret, or a provider's API key in Fuse: everything named `VITE_*` ships inside the app. `FUSE_PROXY_URL` in the environment wins over `VITE_FUSE_PROXY_URL`, for a proxy on this PC.
 
 ## Folder ownership
 
@@ -42,13 +45,34 @@ Boundaries that hold no matter who writes the code:
 
 `npm run typecheck` fails if any of the three is missing. A `null` metric means "not measured": leave it out of the UI, and never show it as zero.
 
-The key pool is grouped under `window.fuse.managedApi`: its type is in `packages/shared/src/managed-api.ts`, its channels are in `IPC_MANAGED_API_CHANNELS`, and its handlers are in `apps/desktop/main/managed-api.ts`.
+The persona names are grouped under `window.fuse.personas`: their type is in `packages/shared/src/fuse-network.ts`, their channels are in `IPC_PERSONA_CHANNELS`, and their logic is in `apps/desktop/main/personas.ts`.
 
 The sign-in methods are grouped under `window.fuse.auth`: their type is in `packages/shared/src/auth.ts`, their channels are in `IPC_AUTH_CHANNELS`, and their handlers are in `apps/desktop/main/sign-in.ts`.
 
-`onRunEvent`, `onTelemetry`, and `managedApi.onKeyUpdate` are the streams. A run's last event (`done` or `error`) is sent only after the run is on record, so the page reads `getMissionExecution` again when it arrives.
+`onRunEvent` and `onTelemetry` are the streams. A run's last event (`done` or `error`) is sent only after the run is on record, so the page reads `getMissionExecution` again when it arrives.
 
 Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at their secure defaults.
+
+## The cloud proxy
+
+The app sends `POST /v1/chat` with a persona, a task type, the persona's name, the messages, and the state of the session. The contract is in `packages/shared/src/fuse-network.ts`, and both sides import it. The proxy picks the provider, the key, and the model.
+
+| Part | Where |
+| --- | --- |
+| Routes, limits, and the answer that keeps a slow connection open | `services/fuse-proxy/src/index.ts` |
+| The checks on a request from outside | `services/fuse-proxy/src/chat-request.ts` |
+| Key rotation, cooldowns, and failover between providers | `services/fuse-proxy/src/key-pool.ts` |
+| Endpoints, and the models of each role | `services/fuse-proxy/src/providers.ts` |
+| What each persona is told, and how its answer is read | `services/fuse-proxy/src/prompts.ts` |
+| The app's side of it | `packages/agent-core/src/providers/fuse-proxy-client.ts` |
+| From a key list to the secrets | `scripts/upload-keys-to-cloudflare.mjs` |
+
+- **Provider keys live in the Worker's secrets only**: `FUSE_KEY_POOL_JSON`, and `FUSE_KEY_POOL_JSON_2` and so on, because a secret holds 5 KB. Never in the app, in git, in a log, in an error, or in an answer. `GET /health` returns counts.
+- The user never enters a key and never picks a provider or a model. The app must not name one: a failure says what the user can do, and nothing about who failed.
+- The proxy is public, and its rate limits per client and address protect the pool only roughly. Do not send it anything about the user.
+- The log gets providers, models, and status codes. Never a key, a message, or what a provider wrote.
+- A slow answer starts with spaces and status 200, so a client must look for `error` in the body before it trusts the status.
+- Change the contract, the proxy, and the app in one commit. An app that is already installed keeps talking to the new proxy, so do not remove a field or give it a new meaning.
 
 ## Missions and runs
 
@@ -56,49 +80,45 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 | --- | --- |
 | Stage names, stage gates, shared by both sides | `packages/shared/src/lifecycle.ts` |
 | The 11 checkpoints and the spec's fields | `packages/shared/src/spec-checkpoints.ts` |
-| The Mentor: guided questions, the engine prompt, the parser, and `MISSION_SPEC.md` | `packages/agent-core/src/mentor/` |
-| The Director: from an order to the engine's prompt | `packages/agent-core/src/director/` |
-| The managed API: key rotation, failover between providers, token counts, and key checks | `packages/agent-core/src/providers/` |
-| Providers, endpoints, and the models of each role | `packages/shared/src/managed-api.ts` |
-| The key vault and the token ledger. Free of Electron | `apps/desktop/main/managed-api-store.ts` |
-| Agent runners, one per CLI or engine | `packages/agent-core/src/runners/` |
+| What an answer of the Mentor settles, checked on both sides | `packages/shared/src/spec-update.ts` |
+| The spec's state and `MISSION_SPEC.md` | `packages/agent-core/src/mentor/` |
+| The Director: from an order to the build prompt | `packages/agent-core/src/director/` |
+| Token usage by persona | `packages/shared/src/token-usage.ts`, and the ledger in `apps/desktop/main/db/` |
+| Runners. The app uses `managed-runner.ts` only | `packages/agent-core/src/runners/` |
 | Worktrees, diffs, and merges | `packages/agent-core/src/git/` |
 | Checks for Verify | `packages/agent-core/src/verify.ts` |
-| Mentor sessions, the linked engine, and the spec lock. Free of Electron | `apps/desktop/main/mentor.ts` |
-| From an engine config to a runner, and the permission checks | `apps/desktop/main/engines.ts` |
+| Mentor sessions and the spec lock. Free of Electron | `apps/desktop/main/mentor.ts` |
+| The permission checks for a build | `apps/desktop/main/engines.ts` |
 | One run per mission, the gates, and storage. Free of Electron, so tests can drive it | `apps/desktop/main/execution.ts` |
 | The page's side of the conversation | `apps/desktop/renderer/src/lib/useMentor.ts` |
-| The page's side of orders, runs, and checks | `apps/desktop/renderer/src/lib/useMission.ts` |
-| The page's side of the key pool | `apps/desktop/renderer/src/lib/useManagedApi.ts` |
+| The page's side of messages, runs, and checks | `apps/desktop/renderer/src/lib/useMission.ts` |
+| The page's side of the persona names | `apps/desktop/renderer/src/lib/usePersonas.ts` |
 | Sign-in: the callback server and the stored session | `apps/desktop/main/sign-in.ts`, `callback-server.ts`, and `auth.ts` |
 | Sign-in: the page's side | `apps/desktop/renderer/src/lib/useAuth.ts` |
 
 - The renderer uses the gates to disable what would be refused. The main process enforces them.
 - Only a stage gate moves a mission. A click on the lifecycle bar opens a finished stage for reading, and nothing else.
 - Rename a stage in `STAGE_LABELS` only. Never write a stage name into a component.
-- **Nothing runs without a grant.** Fuse never starts `claude`, `opencode`, `ollama`, or any other command for a mission, and never reads its folder, unless SQLite holds an `EnginePermissionGrant` for that mission and engine. The checks are in the main process, not only in the UI. Finding out whether a program is installed is a PATH lookup, never a run of it. The same holds for the managed API: without the grant, no request leaves for a mission.
-- Three buttons are their own permission: Start for Ollama in the hardware drawer, Verify Pool in Settings, which sends one tiny request with each key, and Run checks in Verify, which needs the build grant too.
-- A build needs all three permissions. An engine linked to the Mentor has a grant with all three off: it gets the conversation, no files, no tools, and an empty temporary folder.
-- A key's secret goes from the import box to the vault, and never comes back: not over IPC, not into a log, an error, or a run event. The vault stores it encrypted by the operating system, and refuses to store it when that encryption is missing.
-- The managed API sends the project's files to cloud providers. `isSecretFile` in `file-writer.ts` keeps `.env`, keys, and credentials out. Extend it, never bypass it.
-- Every answered request goes into the token ledger, a key check included. When a provider sends no usage, the count is an estimate from the length of the text.
-- The Director asks a model for a plan only when the managed API builds. Without an answer, the order goes out without a plan.
-- When the linked engine cannot answer, the guided question follows with the reason, so the conversation never dead-ends.
-- A locked spec never changes. Build opens only after the lock and an approved build engine. Discarding returns to Build.
-- The engine's prompt comes only from `directOrder`. It is stored with the order, and the page shows it. Never add to a prompt after that.
-- Never start a build without an order from the user.
+- **Talk is natural.** Any message is welcome, "hi" included, and gets a normal answer. Never add a check that refuses short or off-topic text. The Mentor settles a checkpoint only from what the user really said, and the page shows the progress without asking for it.
+- **Nothing is read, run, or built without a grant.** Fuse never reads a mission's folder, writes to it, or runs a command for it unless SQLite holds an `EnginePermissionGrant` for that mission, with all three permissions on. The checks are in the main process, not only in the UI. A conversation needs no grant: it sends the talk and the spec, and no files.
+- Run checks in Verify is its own permission, and needs the build grant too.
+- A build sends the project's files to the proxy and the AI services behind it. The gate says so. `isSecretFile` in `file-writer.ts` keeps `.env`, keys, and credentials out. Extend it, never bypass it.
+- Every answer goes into the token ledger. When a provider sends no usage, the count is an estimate from the length of the text.
+- A message that gets no answer is not kept. Its text goes back into the box, with the reason and a way to retry.
+- A locked spec never changes. Build opens only after the lock and the grant. Discarding returns to Build.
+- The build prompt comes only from `directOrder`. It is stored with the order, and the page shows it. Never add to a prompt after that.
+- Never start a build unless the user asks for one: with the Start build button, or with a message that Fuse Agent answers with a plan.
 - Deleting a mission ends its run, then removes its worktree, branch, and rows. Deleting a workspace removes rows only. Never touch its folder.
 - Sign-in opens in the system browser and returns to `AUTH_CALLBACK_URL`, a server on `127.0.0.1` that runs only while a sign-in is open. Supabase must list that address. Never put anything from the request into its page.
 - The page exchanges the code, because only its Supabase client holds the matching PKCE verifier. Only a missing stored session means signed out: a failed renewal does not, so Fuse also opens offline.
-- A runner gets `access: 'none'` for the Mentor and `access: 'edit'` for a build. There is nothing between them.
 - Never touch the user's checkout, except to fast-forward it at Ship.
 - Never delete a worktree with `git worktree remove`: on Windows it can follow a junction out of the folder. Use `removeWorktree`.
 - Ending a run ends everything it started. Test a change to `killTree` with a process that is still starting children.
-- To add an engine, implement `AgentRunner`, add it to `createEngineRunner` in `apps/desktop/main/engines.ts`, and give it a card in `BuildEngineGate.tsx`. To let it write the Mentor's side too, add it to `listMentorEngines` in the renderer.
+- The CLI and Ollama runners, and the model routing and status in `packages/agent-core/src/local-brain/`, are kept with their tests, and the app does not reach them. The hardware scan in the same folder is in use.
 
 ## Design direction
 
-- **Product:** Fuse runs AI coding agents and a local model on the developer's own PC, and takes each mission from Plan to Ship.
+- **Product:** Fuse takes each mission from Plan to Ship with three personas, and builds in the developer's own repository on their own PC.
 - **Character:** exact, steady, current-carrying.
 - **World:** the electrical panel. Obsidian enamel, a glass fuse, one live conductor.
 - **Moment:** the logo on the start screen, and the code card inside a mission. Everything around them stays quiet.
@@ -106,13 +126,13 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 
 ## Layout
 
-Two panes, with no permanent right sidebar. Sign-in and "What is your idea?" come before them, each as one centered column on the bare shell (`FocusFrame.tsx`). The Mentor conversation and the build engine gate fill the canvas next to the rail.
+Two panes, with no permanent right sidebar. Sign-in and "What is your idea?" come before them, each as one centered column on the bare shell (`FocusFrame.tsx`). The Mentor conversation and the build gate fill the canvas next to the rail.
 
-- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Agent squad, and at the bottom the engine status row, the Settings row, and the account row with Sign out.
+- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Personas, and at the bottom the Settings row and the account row with Sign out.
 - **Canvas:** one raised container, inset 8px from the top, right, and bottom of the window. It holds a 56px header, a content column of at most 780px, and the command dock.
-- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once there is a key, the telemetry pill, and the window buttons.
-- **Hardware drawer:** slides over the canvas from the telemetry pill or the engine row. It never moves the content under it.
-- **Settings drawer:** the same kind of drawer, 640px wide, with the key pool and the token usage. It opens from the Settings row in the rail, from the token pill in the header, and from the Fuse Managed API card at the engine gate.
+- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once tokens were used, the telemetry pill, and the window buttons.
+- **Hardware drawer:** slides over the canvas from the telemetry pill. It never moves the content under it.
+- **Settings drawer:** the same drawer, with the persona names and the token usage. It opens from the Settings row and the Personas section in the rail, and from the token pill in the header.
 
 The window works down to 1180 x 720 without overflow.
 
@@ -178,7 +198,7 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 
 - Short and literal, no marketing words, greetings, or exclamation marks. No trailing period on labels, headings, and one-line descriptions.
 - Leave out a metric that was not measured. Never print "Not measured", and never ship invented numbers.
-- The UI must not suggest that an agent will act when none will. The dock says what Send does, for example "Asks the next question. No agent runs", "Runs Claude Code", or "Saves a note".
+- The UI must not suggest that an agent will act when none will. The dock says what Send does, for example "Fuse Mentor answers. Nothing is built yet", or "Answers, or builds what you ask for". Use the persona's name as the user set it.
 
 ### Window
 

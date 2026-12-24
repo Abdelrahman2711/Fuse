@@ -1,11 +1,12 @@
 import { MISSION_MESSAGE_MAX_LENGTH, type WindowAction, type Workspace } from '@fuse/shared';
 import { ArrowRight, Folder } from 'lucide-react';
-import { type FormEvent, type KeyboardEvent, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
 import { formatIpcError } from '../../lib/format.ts';
 import { ErrorNote } from '../ErrorNote.tsx';
 import { FocusFrame } from '../FocusFrame.tsx';
 import { FuseLogo } from '../FuseLogo.tsx';
 import { PillSelect } from '../PillSelect.tsx';
+import { Writing } from '../personas/Writing.tsx';
 
 const ADD_FOLDER = '+';
 
@@ -18,26 +19,32 @@ interface IdeaScreenProps {
   initialWorkspacePath: string | null;
   /** Rejects with a readable Error, and resolves to null when the user cancels. */
   onAddWorkspace: () => Promise<Workspace | null>;
-  /** Creates the mission and opens its conversation. Rejects with a readable Error. */
-  onStart: (idea: string, workspacePath: string) => Promise<void>;
+  mentorName: string;
+  /** Sends the first message, and opens the conversation once the reply is here. Rejects with a readable Error. */
+  onStart: (text: string, workspacePath: string) => Promise<void>;
+  /** Stops the first reply. `onStart` then rejects. */
+  onCancel: () => void;
   onLeave: () => void;
   onControlWindow: (action: WindowAction) => void;
 }
 
-/** The start of every mission: one question, and the folder it is about. */
+/** The start of every conversation: anything the user wants to say, and the folder it is about. */
 export function IdeaScreen({
   idea,
   onChangeIdea,
   workspaces,
   initialWorkspacePath,
   onAddWorkspace,
+  mentorName,
   onStart,
+  onCancel,
   onLeave,
   onControlWindow,
 }: IdeaScreenProps) {
   const [chosenPath, setChosenPath] = useState(initialWorkspacePath);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cancelled = useRef(false);
 
   const workspace = workspaces.find(({ path }) => path === chosenPath) ?? workspaces[0] ?? null;
   const text = idea.trim();
@@ -62,10 +69,11 @@ export function IdeaScreen({
     if (path === null) return;
     setStarting(true);
     setError(null);
+    cancelled.current = false;
     try {
       await onStart(text, path);
     } catch (reason: unknown) {
-      setError(formatIpcError(reason));
+      if (!cancelled.current) setError(formatIpcError(reason));
       setStarting(false);
     }
   }
@@ -85,7 +93,7 @@ export function IdeaScreen({
           className="dock mt-8"
         >
           <label htmlFor="idea" className="sr-only">
-            Your idea
+            Message {mentorName}
           </label>
           <textarea
             id="idea"
@@ -99,7 +107,7 @@ export function IdeaScreen({
               event.preventDefault();
               void start();
             }}
-            placeholder="Describe what you want to build or change"
+            placeholder="Describe what you want to build, or just say hi"
             className="block field-sizing-content max-h-72 min-h-28 w-full resize-none px-5 pt-4.5 pb-2 text-base placeholder:text-mute"
           />
           <div className="flex items-center gap-2 p-2.5">
@@ -137,9 +145,20 @@ export function IdeaScreen({
             </button>
           </div>
         </form>
+        {starting && (
+          <div className="mt-4">
+            <Writing
+              name={mentorName}
+              onStop={() => {
+                cancelled.current = true;
+                onCancel();
+              }}
+            />
+          </div>
+        )}
         {tooLong && (
           <ErrorNote
-            message={`An idea can have ${MISSION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')} characters. This one has ${text.length.toLocaleString('en-US')}.`}
+            message={`A message can have ${MISSION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')} characters. This one has ${text.length.toLocaleString('en-US')}.`}
             className="mt-4"
           />
         )}

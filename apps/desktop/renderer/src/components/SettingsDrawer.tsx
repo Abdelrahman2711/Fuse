@@ -1,21 +1,33 @@
+import type { FusePersonaConfig, FusePersonaId, TokenUsageSummary } from '@fuse/shared';
 import { X } from 'lucide-react';
 import type { RefObject } from 'react';
-import type { ManagedApiPool } from '../lib/useManagedApi.ts';
-import { ErrorNote } from './ErrorNote.tsx';
-import { KeyPoolManager } from './managed-api/KeyPoolManager.tsx';
-import { TokenUsagePanel } from './managed-api/TokenUsagePanel.tsx';
+import { TokenUsagePanel } from './TokenUsage.tsx';
+import { PersonaSettingsPanel } from './personas/PersonaSettingsPanel.tsx';
 
 /** For `popoverTarget` on the buttons that open it. */
 export const SETTINGS_DRAWER_ID = 'settings-drawer';
 
+interface SettingsDrawerProps {
+  drawerRef: RefObject<HTMLElement | null>;
+  personas: FusePersonaConfig[];
+  personaName: (id: FusePersonaId) => string;
+  onRename: (id: FusePersonaId, customName: string) => Promise<void>;
+  onResetNames: () => Promise<void>;
+  /** Null until it was read. */
+  usage: TokenUsageSummary | null;
+  onRefreshUsage: () => void;
+}
+
 /** A native popover, like the hardware drawer. */
 export function SettingsDrawer({
   drawerRef,
-  managedApi: { keys, usage, loadError, reload, ...pool },
-}: {
-  drawerRef: RefObject<HTMLElement | null>;
-  managedApi: ManagedApiPool;
-}) {
+  personas,
+  personaName,
+  onRename,
+  onResetNames,
+  usage,
+  onRefreshUsage,
+}: SettingsDrawerProps) {
   return (
     <aside
       ref={drawerRef}
@@ -24,9 +36,9 @@ export function SettingsDrawer({
       aria-label="Settings"
       onToggle={(event) => {
         // Today's numbers start again at midnight.
-        if (event.newState === 'open') void reload();
+        if (event.newState === 'open') onRefreshUsage();
       }}
-      className="drawer drawer-wide"
+      className="drawer"
     >
       <div className="flex h-full flex-col">
         <div className="flex h-12 shrink-0 items-center justify-between pr-3 pl-5">
@@ -43,13 +55,8 @@ export function SettingsDrawer({
           </button>
         </div>
         <div className="zone-scroll min-h-0 flex-1 space-y-3 px-1 pb-3">
-          {loadError && (
-            <div className="card p-4">
-              <ErrorNote message={`Could not read the key pool: ${loadError}`} onRetry={() => void reload()} />
-            </div>
-          )}
-          {keys && <KeyPoolManager keys={keys} {...pool} />}
-          {usage && <TokenUsagePanel usage={usage} />}
+          <PersonaSettingsPanel personas={personas} onRename={onRename} onReset={onResetNames} />
+          {usage && <TokenUsagePanel usage={usage} personaName={personaName} />}
         </div>
       </div>
     </aside>

@@ -39,7 +39,7 @@ export function stageBlocker(
       return spec && isStageSpecified(spec, 'plan') ? null : 'Needs checkpoints 1 to 5 first';
     case 'build':
       if (!spec || spec.lockedAt === null) return 'Lock the spec first';
-      return buildEngine === null ? 'Choose a build engine first' : null;
+      return buildEngine === null ? 'Allow the build first' : null;
     case 'verify':
       return built ? null : 'Needs a finished build first';
     case 'ship':

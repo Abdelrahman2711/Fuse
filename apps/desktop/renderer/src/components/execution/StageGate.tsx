@@ -19,7 +19,6 @@ interface Gate {
 const START_ORDER = 'Build everything in the spec, one milestone at a time';
 
 const ACTIVITY_LABELS: Partial<Record<MissionActivity, string>> = {
-  starting: 'The Director is briefing the engine',
   checking: 'Running the checks. This can take a few minutes',
   merging: 'Committing and merging',
   discarding: 'Deleting the worktree',
@@ -33,14 +32,17 @@ interface StageGateProps {
   activity: MissionActivity | null;
   error: string | null;
   actions: MissionActions;
+  agentName: string;
 }
 
 /** The step between this stage and the next one: what is done, what is missing, and the button for it. */
 export function StageGate(props: StageGateProps) {
-  const { mission, view, activity, error, actions } = props;
+  const { mission, view, activity, error, actions, agentName } = props;
   const { execution, files, filesError } = view;
   const { runs, built, worktree, verifyResults, verified } = execution;
-  const [message, setMessage] = useState(mission.title);
+  // The title follows the Mentor until the lock, so it is only the default until the user edits the message.
+  const [edited, setEdited] = useState<string | null>(null);
+  const message = edited ?? mission.title;
   const [confirming, setConfirming] = useState(false);
 
   const running = runs.some((run) => run.status === 'running');
@@ -63,10 +65,10 @@ export function StageGate(props: StageGateProps) {
           return {
             text: tried
               ? 'The build did not finish'
-              : 'Ready to build the locked spec. Or give the Director your own order',
+              : `Ready to build the locked spec. Or tell ${agentName} what to start with`,
             actions: [
               ...discard,
-              { label: tried ? 'Build again' : 'Start build', run: () => void actions.order(START_ORDER) },
+              { label: tried ? 'Build again' : 'Start build', run: () => void actions.build(START_ORDER) },
             ],
           };
         }
@@ -86,7 +88,7 @@ export function StageGate(props: StageGateProps) {
               check('Run again'),
               {
                 label: `Fix in ${STAGE_LABELS.build}`,
-                run: () => void actions.order('Fix the failed checks', 'build'),
+                run: () => void actions.build('Fix the failed checks', 'build'),
               },
             ],
           };
@@ -124,7 +126,7 @@ export function StageGate(props: StageGateProps) {
     }
   }
 
-  const activityLabel = activity && ACTIVITY_LABELS[activity];
+  const activityLabel = activity === 'starting' ? `${agentName} is planning the build` : activity && ACTIVITY_LABELS[activity];
   const gate: Gate | null = activityLabel
     ? { text: activityLabel, actions: [] }
     : confirming && worktree
@@ -154,7 +156,7 @@ export function StageGate(props: StageGateProps) {
         {merging && !confirming && !activityLabel && (
           <label className="flex items-center gap-3 text-dim">
             <span className="shrink-0">Commit message</span>
-            <input value={message} onChange={(event) => setMessage(event.target.value)} className="field h-8" />
+            <input value={message} onChange={(event) => setEdited(event.target.value)} className="field h-8" />
           </label>
         )}
         {gate && (

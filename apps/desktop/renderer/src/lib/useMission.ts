@@ -1,6 +1,5 @@
 import type {
   AgentStreamEvent,
-  EngineConfig,
   EnginePermissions,
   FileDiffSummary,
   FuseIpcApi,
@@ -14,7 +13,8 @@ import { formatIpcError } from './format.ts';
 
 /** What the page asked for and is still waiting on. */
 export type MissionActivity =
-  | 'sending'
+  /** A persona is writing a reply. */
+  | 'replying'
   | 'granting'
   | 'starting'
   | 'stopping'
@@ -45,18 +45,21 @@ type ByMission<T> = Record<string, T | undefined>;
 export function useMission(
   api: FuseIpcApi | null,
   missionId: string | null,
-  /** Called with the new mission when it changed, and with null when only agents or times may have. */
+  /** Called with the new mission when it changed, and with null when only its time or the token usage may have. */
   onChange: (updated: MissionSession | null) => void,
 ) {
   const [views, setViews] = useState<ByMission<MissionView>>({});
   const [loadErrors, setLoadErrors] = useState<ByMission<string>>({});
   const [activities, setActivities] = useState<ByMission<MissionActivity>>({});
   const [actionErrors, setActionErrors] = useState<ByMission<string>>({});
+  /** The message that waits for a persona's reply. */
+  const [pendingTexts, setPendingTexts] = useState<ByMission<string>>({});
   /** Events of running runs, by run. An ended run is read from the main process. */
   const [live, setLive] = useState<Record<string, AgentStreamEvent[]>>({});
   const viewsRef = useRef(views);
   viewsRef.current = views;
   const busy = useRef(new Set<string>());
+  const cancelled = useRef(new Set<string>());
   const requests = useRef(new Map<string, number>());
 
   const load = useCallback(
@@ -157,6 +160,7 @@ export function useMission(
     if (!api || !missionId || busy.current.has(missionId)) return false;
     const id = missionId;
     busy.current.add(id);
+    cancelled.current.delete(id);
     setActivities((prev) => ({ ...prev, [id]: activity }));
     setActionErrors((prev) => ({ ...prev, [id]: undefined }));
     let succeeded = true;
@@ -164,7 +168,7 @@ export function useMission(
       await work(id, api);
     } catch (reason: unknown) {
       succeeded = false;
-      setActionErrors((prev) => ({ ...prev, [id]: formatIpcError(reason) }));
+      if (!cancelled.current.has(id)) setActionErrors((prev) => ({ ...prev, [id]: formatIpcError(reason) }));
     }
     await load(id);
     onChange(null);
@@ -173,20 +177,36 @@ export function useMission(
     return succeeded;
   }
 
+  /** Sends a message to the persona of the stage, and shows it while the reply is written. */
+  async function talk(text: string, work: (id: string, api: FuseIpcApi) => Promise<unknown>) {
+    if (!missionId || busy.current.has(missionId)) return false;
+    const id = missionId;
+    setPendingTexts((prev) => ({ ...prev, [id]: text }));
+    const succeeded = await act('replying', work);
+    setPendingTexts((prev) => ({ ...prev, [id]: undefined }));
+    return succeeded;
+  }
+
   const actions = {
-    /** Saves a note. Nothing reads it now. */
-    note: (text: string) => act('sending', (id, fuse) => fuse.postMissionMessage({ missionId: id, text })),
-    /** The user has just allowed `config` to build this mission. */
-    grant: (config: EngineConfig, permissions: EnginePermissions) =>
-      act('granting', async (id, fuse) =>
-        onChange(await fuse.grantEnginePermission({ missionId: id, config, permissions })),
-      ),
-    /** Gives the Director an order, after moving the mission to `stage` when one is given. */
-    order: (order: string, stage?: LifecycleStage) =>
+    /** Talks to Fuse Agent, which starts a build when the message asks for one. */
+    tellAgent: (text: string) =>
+      talk(text, (id, fuse) => fuse.sendDirectorOrder({ missionId: id, order: text, startsBuild: false })),
+    /** Talks to Fuse Bot. Nothing runs. */
+    tellBot: (text: string) => talk(text, (id, fuse) => fuse.sendMissionMessage({ missionId: id, text })),
+    /** Stops the reply that is being written, or the planning of a build. */
+    cancelReply: () => {
+      if (!api || !missionId) return;
+      cancelled.current.add(missionId);
+      void api.cancelReply(missionId);
+    },
+    /** The user has just allowed this mission to build. */
+    grant: (permissions: EnginePermissions) =>
+      act('granting', async (id, fuse) => onChange(await fuse.grantEnginePermission({ missionId: id, permissions }))),
+    /** Starts a build from a button, after moving the mission to `stage` when one is given. */
+    build: (order: string, stage?: LifecycleStage) =>
       act('starting', async (id, fuse) => {
         if (stage) onChange(await fuse.updateMissionStage({ missionId: id, stage }));
-        const result = await fuse.sendDirectorOrder({ missionId: id, order });
-        if (!result.dispatched) throw new Error(result.warning.message);
+        await fuse.sendDirectorOrder({ missionId: id, order, startsBuild: true });
       }),
     stop: (runId: string) => act('stopping', (_id, fuse) => fuse.cancelRun(runId)),
     move: (stage: LifecycleStage) =>
@@ -210,6 +230,7 @@ export function useMission(
     },
     activity: missionId ? (activities[missionId] ?? null) : null,
     actionError: missionId ? (actionErrors[missionId] ?? null) : null,
+    pendingText: missionId ? (pendingTexts[missionId] ?? null) : null,
     live,
     actions,
   };
