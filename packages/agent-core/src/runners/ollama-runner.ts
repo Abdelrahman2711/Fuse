@@ -13,7 +13,8 @@ const KV_CACHE_BYTES_PER_TOKEN = 32_768;
 const UNKNOWN_MODEL_SIZE_BYTES = 4 * GIB;
 const TEXT_FLUSH_MS = 80;
 const PROBE_TIMEOUT_MS = 1500;
-const START_TIMEOUT_MS = 20_000;
+// The first start after a boot can take 20 seconds on a busy PC.
+const START_TIMEOUT_MS = 60_000;
 const STOP_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 250;
 
@@ -435,7 +436,7 @@ async function spawnAndWaitForOllama(): Promise<void> {
   try {
     const ready = await waitForServer(true, START_TIMEOUT_MS, () => earlyFailure);
     if (!ready) {
-      throw new Error('Ollama did not respond within 20 seconds');
+      throw new Error('Ollama did not respond within 60 seconds');
     }
   } catch (error) {
     clearOwnedIfSame();

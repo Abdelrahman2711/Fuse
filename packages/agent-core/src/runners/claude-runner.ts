@@ -138,12 +138,12 @@ function claudeArgs(access: RunRequest['access']): string[] {
     ...['--output-format', 'stream-json', '--verbose', '--include-partial-messages'],
     ...['--model', MODEL],
     // The tool list is the boundary: a read run has no tool that could change anything.
-    ...['--tools', `"${access === 'read' ? READ_TOOLS : EDIT_TOOLS}"`],
+    ...['--tools', access === 'read' ? READ_TOOLS : EDIT_TOOLS],
     // Edits in the working folder are accepted. Whatever would ask a person is refused.
     ...['--permission-mode', access === 'read' ? 'default' : 'acceptEdits'],
     ...['--permission-prompts', 'none'],
-    // Only the project's own settings: the user's hooks, plugins, and MCP servers stay out of missions.
-    ...['--setting-sources', 'project', '--strict-mcp-config'],
+    // Only the project's own settings: the user's hooks, plugins, MCP servers, and browser stay out of missions.
+    ...['--setting-sources', 'project', '--strict-mcp-config', '--no-chrome'],
     '--no-session-persistence',
   ];
 }

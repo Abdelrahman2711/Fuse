@@ -112,7 +112,7 @@ test('the prompt arrives untouched on stdin, and a read run gets no tool that wr
   );
   const { status, text } = await run();
   assert.equal(status, 'succeeded');
-  assert.equal(text.replaceAll('"', ''), 'Say hi & %PATH% $HOME|Read,Glob,Grep|clean');
+  assert.equal(text, 'Say "hi" & %PATH% $HOME|Read,Glob,Grep|clean');
   assert.deepEqual(events.map(({ type, content }) => [type, content]), [['done', '']]);
 });
 
