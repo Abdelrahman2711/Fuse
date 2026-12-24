@@ -40,7 +40,27 @@ Boundaries that hold no matter who writes the code:
 
 `npm run typecheck` fails if any of the three is missing. A `null` metric means "not measured": leave it out of the UI, and never show it as zero.
 
+`onRunEvent` and `onTelemetry` are the two streams. A run's last event (`done` or `error`) is sent only after the run is on record, so the page reads `getMissionExecution` again when it arrives.
+
 Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at their secure defaults.
+
+## Missions and runs
+
+| Part | Where |
+| --- | --- |
+| Stage gates, shared by both sides | `packages/shared/src/lifecycle.ts` |
+| Agent runners, one per CLI or engine | `packages/agent-core/src/runners/` |
+| Worktrees, diffs, and merges | `packages/agent-core/src/git/` |
+| Checks for Verify | `packages/agent-core/src/verify.ts` |
+| One run per mission, the gates, and storage. Free of Electron, so tests can drive it | `apps/desktop/main/execution.ts` |
+| The page's side of all of it | `apps/desktop/renderer/src/lib/useMission.ts` |
+
+- The renderer uses the gates to disable what would be refused. The main process enforces them.
+- Plan and spec runs only read. Only a build run may edit files.
+- Never touch the user's checkout, except to fast-forward it at Ship.
+- Never delete a worktree with `git worktree remove`: on Windows it can follow a junction out of the folder. Use `removeWorktree`.
+- Ending a run ends everything it started. Test a change to `killTree` with a process that is still starting children.
+- To add an agent, implement `AgentRunner` and add it to `createRunner` in `apps/desktop/main/ipc.ts` and to `listRunners` in the renderer.
 
 ## Design direction
 
@@ -101,6 +121,7 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 
 - Cobalt is reserved for the current lifecycle stage, active dots, the focused dock, and the primary button. The Fuse logo and highlighted code are the only other blue.
 - Load bars, selected rows, and keyboard focus rings are neutral.
+- Diff lines are the one place with green and red: a 10% tint behind added and removed lines, next to the + and - signs.
 - No gradients, glows, colored shadows, glass, `backdrop-blur`, or background shapes. No purple, violet, indigo, or magenta.
 - Errors use an alert icon, bright text, and a way to retry. There is no separate error color.
 
@@ -121,7 +142,7 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 
 - Short and literal, no marketing words, greetings, or exclamation marks. No trailing period on labels, headings, and one-line descriptions.
 - Leave out a metric that was not measured. Never print "Not measured", and never ship invented numbers.
-- The UI must not suggest that an agent will act when none will. The dock says what Send does: "Saves a note" or "Opens a new mission".
+- The UI must not suggest that an agent will act when none will. The dock says what Send does, for example "Asks for a plan", "Edits the worktree", or "Saves a note".
 
 ### Window
 

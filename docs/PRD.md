@@ -19,6 +19,32 @@ Every mission moves through five stages, in this order:
 
 **Plan → Spec → Build → Verify → Ship**
 
+| Stage | What happens | Opens when |
+| --- | --- | --- |
+| Plan | An agent reads the project and writes a plan. It cannot edit files. | Always |
+| Spec | Optional. An agent turns the plan into contracts and checks. It cannot edit files. | Always |
+| Build | An agent edits the mission's worktree. | The user approved a plan or spec |
+| Verify | Fuse runs the project's own typecheck, build, and test scripts. | A build finished |
+| Ship | Fuse commits the worktree and brings the base branch up to it, or discards it. | Every check passed, and no file changed since |
+
+The main process enforces these gates. The rule is `stageBlocker` in `packages/shared/src/lifecycle.ts`.
+
+### Running agents
+
+- **Claude** runs through the Claude Code CLI on the user's PC, with the user's own login. It gets the project's settings, not the user's personal hooks, plugins, or MCP servers.
+- **Local Brain** runs through Ollama. It answers with text only, so it can plan and write specs but not build.
+- Antigravity and Codex cannot run missions yet.
+- One run per mission at a time. A run ends when it finishes, fails, or is stopped, and it never outlives Fuse.
+- Every run, its output, and the last checks are stored on the PC.
+
+### Isolation
+
+- In a git repository, each mission works in its own worktree, `.fuse-worktrees/mission-<id>`, on its own branch, `fuse/<title>`. The user's checkout stays untouched until Ship.
+- Uncommitted changes in the checkout are not part of the mission.
+- Ship never leaves a conflict in the checkout. When the base branch moved, Fuse merges it into the mission first and asks for new checks.
+- Without a git repository, the agent edits the folder itself, and the UI says so before the user approves.
+- Checks run the project's scripts on the user's PC without a sandbox. Only Node projects have checks for now.
+
 ## Visual identity: Obsidian and Cobalt
 
 A native desktop app: an obsidian shell, one raised canvas, soft borders, and one blue accent. The binding design tokens and UI rules are in [AGENTS.md](../AGENTS.md).
@@ -45,15 +71,16 @@ A native desktop app: an obsidian shell, one raised canvas, soft borders, and on
 
 - Header: breadcrumb, 5-stage lifecycle switch, live telemetry pill, window buttons
 - Start screen with quick start actions when no mission is open
-- Active mission stream: agent timeline, code, and diffs
-- Active worktree and files
-- Floating command dock with an agent selector and the current git branch
+- Active mission stream: agent runs as they happen, with their steps, terminal output, and diffs
+- Changed files and check results of the mission
+- Next step bar: what this stage still needs, and the button that moves on
+- Floating command dock with an agent selector, the current git branch, and Send or Stop
 
 ### Slide-over drawer: Hardware and Local Brain
 
 - System load: CPU and RAM, plus GPU, VRAM, token, and latency meters once they are measured
 - Hardware profile from the PC Spec Scanner, with a rescan action
-- Local Brain engine status and recommended model
+- Local Brain engine status, recommended model, and Start or Stop for Ollama
 
 ## Hybrid local/cloud architecture
 
@@ -78,7 +105,7 @@ Routing rules:
 - Context cap: the largest step that fits next to the model. Steps are 8K, 16K, and 32K for Ollama, and 32K, 64K, and 128K for Magnitude.
 - Users must never hit an out-of-memory crash or a 409 error from a local engine.
 
-The model list and thresholds are in `packages/agent-core/src/local-brain/routing.ts`. They are estimates from published model sizes and GGUF headers. Replace them with measurements once Fuse can run models.
+The model list and thresholds are in `packages/agent-core/src/local-brain/routing.ts`. They are estimates from published model sizes and GGUF headers. Replace them with measurements from real runs.
 
 ## Tech stack
 

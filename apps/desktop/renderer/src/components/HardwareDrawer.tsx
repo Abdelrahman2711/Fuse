@@ -4,7 +4,7 @@ import type {
   LocalEngineStatus,
   TelemetrySnapshot,
 } from '@fuse/shared';
-import { ChevronRight, RefreshCw, X } from 'lucide-react';
+import { ChevronRight, Power, RefreshCw, X } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
 import {
   RUNTIME_LABELS,
@@ -189,15 +189,24 @@ function HardwareSpecs({ hardware }: { hardware: HardwareProfile }) {
 function EngineStatus({
   engine,
   busy,
+  switching,
+  onSwitch,
   onRefresh,
   onRescan,
 }: {
   engine: LocalEngineStatus;
   busy: boolean;
+  switching: boolean;
+  onSwitch: (on: boolean) => void;
   onRefresh: () => void;
   onRescan: () => void;
 }) {
   const { recommendation, availableModels, runningModelId } = engine;
+  const { ollama } = engine.runtimes;
+  const missingModel =
+    ollama.running && engine.engine === 'ollama' && availableModels.length === 0 && recommendation.runtime === 'ollama'
+      ? recommendation.modelId
+      : null;
   const state = describeEngine(engine);
   const model = [
     recommendation.modelId,
@@ -226,6 +235,12 @@ function EngineStatus({
         </div>
       )}
       <p className="text-xs text-dim">{recommendation.reason}</p>
+      {missingModel !== null && (
+        <div className="space-y-1.5">
+          <p>No model installed. Run this in a terminal</p>
+          <p className="rounded-md bg-well px-3 py-2 font-mono text-xs select-all">ollama pull {missingModel}</p>
+        </div>
+      )}
       {availableModels.length > 0 && (
         <Details label={`Installed models (${availableModels.length})`}>
           <ul className="space-y-0.5 font-mono text-xs leading-5">
@@ -240,15 +255,34 @@ function EngineStatus({
           </ul>
         </Details>
       )}
-      <button
-        type="button"
-        onClick={needsRescan ? onRescan : onRefresh}
-        disabled={busy}
-        className="btn w-full"
-      >
-        <RefreshCw size={14} />
-        {busy ? 'Checking' : needsRescan ? 'Rescan memory' : 'Refresh status'}
-      </button>
+      <div className="flex gap-2">
+        {ollama.installed && (
+          <button
+            type="button"
+            onClick={() => onSwitch(!ollama.running)}
+            disabled={switching}
+            className="btn flex-1"
+          >
+            <Power size={14} />
+            {ollama.running
+              ? switching
+                ? 'Stopping'
+                : 'Stop Ollama'
+              : switching
+                ? 'Starting'
+                : 'Start Ollama'}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={needsRescan ? onRescan : onRefresh}
+          disabled={busy || switching}
+          className="btn flex-1"
+        >
+          <RefreshCw size={14} />
+          {busy ? 'Checking' : needsRescan ? 'Rescan memory' : 'Refresh'}
+        </button>
+      </div>
     </>
   );
 }
@@ -264,6 +298,10 @@ interface HardwareDrawerProps {
   engineLoading: boolean;
   engineError: string | null;
   onRefreshEngine: () => void;
+  /** True while Ollama starts or stops. */
+  engineSwitching: boolean;
+  engineSwitchError: string | null;
+  onSwitchEngine: (on: boolean) => void;
   engineSectionRef: RefObject<HTMLElement | null>;
 
   telemetry: TelemetrySnapshot | null;
@@ -282,6 +320,9 @@ export function HardwareDrawer({
   engineLoading,
   engineError,
   onRefreshEngine,
+  engineSwitching,
+  engineSwitchError,
+  onSwitchEngine,
   engineSectionRef,
   telemetry,
   mockControls,
@@ -349,10 +390,13 @@ export function HardwareDrawer({
               )}
             </div>
             {engineError && <ErrorNote message={engineError} onRetry={onRefreshEngine} />}
+            {engineSwitchError && <ErrorNote message={engineSwitchError} />}
             {engine ? (
               <EngineStatus
                 engine={engine}
                 busy={engineLoading || hardwareScanning}
+                switching={engineSwitching}
+                onSwitch={onSwitchEngine}
                 onRefresh={onRefreshEngine}
                 onRescan={onRescanHardware}
               />

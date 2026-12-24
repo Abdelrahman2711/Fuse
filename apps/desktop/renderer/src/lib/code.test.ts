@@ -47,5 +47,6 @@ test('a note of the maximum length is parsed in a moment', () => {
     splitNote(text);
     highlight(text, 'ts');
   }
-  assert.ok(performance.now() - start < 1000);
+  // Alone it takes about 0.4 s. A pattern that backtracks takes minutes, so a busy PC cannot fail this.
+  assert.ok(performance.now() - start < 5000);
 });

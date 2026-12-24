@@ -1,122 +1,20 @@
 import type { FileDiffSummary } from '@fuse/shared';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { PathText } from '../PathText.tsx';
-import { type DiffLine, parseUnifiedDiff } from './diff.ts';
+import { DiffLines } from './DiffLines.tsx';
 
 export interface DiffViewerProps {
   files: FileDiffSummary[];
 }
 
-const INITIAL_LINE_LIMIT = 2000;
+const LINE_LIMIT = 2000;
 
 const STATUS_LABELS: Record<FileDiffSummary['status'], string> = {
   added: 'Added',
   modified: 'Modified',
   deleted: 'Deleted',
 };
-
-const LINE_BG_CLASSES: Record<DiffLine['kind'], string> = {
-  context: '',
-  addition: 'bg-[rgb(34_197_94/0.1)]',
-  deletion: 'bg-[rgb(239_68_68/0.1)]',
-  hunk: 'bg-hover',
-  meta: '',
-};
-
-function FilePatch({ file }: { file: FileDiffSummary }) {
-  const [showAll, setShowAll] = useState(false);
-  const lines = useMemo(() => parseUnifiedDiff(file.patch), [file.patch]);
-
-  if (!file.patch) {
-    return (
-      <div className="mx-1.5 mb-1.5 rounded-md bg-well px-3.5 py-3 text-xs text-dim">
-        Binary file
-      </div>
-    );
-  }
-
-  const truncated = lines.length > INITIAL_LINE_LIMIT && !showAll;
-  const visibleLines = truncated ? lines.slice(0, INITIAL_LINE_LIMIT) : lines;
-  const remaining = lines.length - INITIAL_LINE_LIMIT;
-
-  return (
-    <div className="mx-1.5 mb-1.5 space-y-2">
-      {/* tabIndex lets keyboard users scroll long lines sideways. */}
-      <div
-        tabIndex={0}
-        aria-label={`Diff for ${file.path}`}
-        className="overflow-x-auto rounded-md bg-well py-2 font-mono text-xs leading-5"
-      >
-        <div className="w-max min-w-full">
-          {visibleLines.map((line, index) => {
-            if (line.kind === 'hunk') {
-              return (
-                <div
-                  key={index}
-                  className={`${LINE_BG_CLASSES.hunk} px-3 whitespace-pre text-dim`}
-                >
-                  {line.text}
-                </div>
-              );
-            }
-            if (line.kind === 'meta') {
-              return (
-                <div key={index} className="px-3 whitespace-pre text-mute">
-                  {line.text}
-                </div>
-              );
-            }
-            return (
-              <div
-                key={index}
-                className={`flex pr-3 ${LINE_BG_CLASSES[line.kind]}`}
-              >
-                <span
-                  aria-hidden="true"
-                  className="w-10 shrink-0 pr-2 text-right text-mute tabular-nums select-none"
-                >
-                  {line.oldLine ?? ''}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="w-10 shrink-0 pr-2 text-right text-mute tabular-nums select-none"
-                >
-                  {line.newLine ?? ''}
-                </span>
-                <span
-                  className={`w-4 shrink-0 text-center select-none ${
-                    line.kind === 'context' ? 'text-mute' : 'text-ink'
-                  }`}
-                >
-                  {line.sign}
-                </span>
-                <span
-                  className={`whitespace-pre ${
-                    line.kind === 'context' ? 'text-dim' : 'text-ink'
-                  }`}
-                >
-                  {line.text || ' '}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      {truncated && (
-        <div className="flex justify-start px-2 pb-1">
-          <button
-            type="button"
-            onClick={() => setShowAll(true)}
-            className="btn h-7 text-xs"
-          >
-            Show remaining {remaining} {remaining === 1 ? 'line' : 'lines'}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function DiffViewer({ files }: DiffViewerProps) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -175,7 +73,15 @@ export function DiffViewer({ files }: DiffViewerProps) {
                   <span className="text-dim">-{file.deletions}</span>
                 </span>
               </button>
-              {isOpen && <FilePatch file={file} />}
+              {isOpen && (
+                <div className="mx-1.5 mb-1.5">
+                  {file.patch ? (
+                    <DiffLines patch={file.patch} label={`Diff for ${file.path}`} limit={LINE_LIMIT} />
+                  ) : (
+                    <p className="rounded-md bg-well px-3.5 py-3 text-xs text-dim">Binary file</p>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

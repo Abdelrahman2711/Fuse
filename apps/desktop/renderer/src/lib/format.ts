@@ -29,6 +29,14 @@ export function formatContextTokens(tokens: number): string {
   return `${formatNumber(tokens)} tok`;
 }
 
+/** "850 ms", "4.2 s", or "3m 05s". */
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+}
+
 export function formatClockTime(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString([], {
     hour: '2-digit',

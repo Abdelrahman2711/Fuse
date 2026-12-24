@@ -1,19 +1,17 @@
-import type { AgentNode, MissionEvent, MissionSession } from '@fuse/shared';
+import type { AgentNode, AgentRun, AgentStreamEvent, MissionEvent, MissionSession } from '@fuse/shared';
 import { Blocks, Bug, FolderPlus, SquarePlus, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { splitNote } from '../lib/code.ts';
-import {
-  AGENT_STATUS_LABELS,
-  MISSION_STATUS_LABELS,
-  agentLabel,
-  eventLabel,
-  formatEventTimestamp,
-} from '../lib/format.ts';
+import { MISSION_STATUS_LABELS, agentLabel, eventLabel, formatEventTimestamp } from '../lib/format.ts';
+import type { MissionActivity, MissionView } from '../lib/useMission.ts';
 import { CodeCard } from './CodeCard.tsx';
 import { ErrorNote } from './ErrorNote.tsx';
 import { FuseLogo } from './FuseLogo.tsx';
 import { PathText } from './PathText.tsx';
 import { StatusDot } from './StatusDot.tsx';
+import { DiffViewer } from './execution/DiffViewer.tsx';
+import { StreamOutputCard } from './execution/StreamOutputCard.tsx';
+import { VerifyPanel } from './execution/VerifyPanel.tsx';
 
 /** The start screen, the mission, and the command dock share one centered column. */
 export const COLUMN = 'mx-auto w-full max-w-[780px]';
@@ -60,17 +58,31 @@ function TimelineItem({ event }: { event: MissionEvent }) {
   );
 }
 
+const NO_EVENTS: AgentStreamEvent[] = [];
+
+type TimelineEntry = { at: number } & ({ event: MissionEvent } | { run: AgentRun });
+
+/** A run starts in the same moment as the message that asked for it, and comes after it. */
+function buildTimeline(events: MissionEvent[], runs: AgentRun[]): TimelineEntry[] {
+  return [
+    ...events.map((event) => ({ at: event.createdAt, event })),
+    ...runs.map((run) => ({ at: run.startedAt, run })),
+  ].sort((a, b) => a.at - b.at);
+}
+
 interface CenterCanvasProps {
   mission: MissionSession | null;
   /** The git branch of the open workspace, or null when there is none to show. */
   branch: string | null;
   agents: AgentNode[];
-  events: MissionEvent[];
-  eventsLoading: boolean;
-  eventsError: string | null;
-  stageError: string | null;
+  /** Null while it loads, or when it could not. */
+  view: MissionView | null;
+  loadError: string | null;
+  onRetry: () => void;
+  /** Events of running runs, by run. */
+  live: Record<string, AgentStreamEvent[]>;
+  activity: MissionActivity | null;
   addingWorkspace: boolean;
-  onRetryEvents: () => void;
   onAddWorkspace: () => void;
   onStartMission: (prefillTitle: string) => void;
 }
@@ -79,50 +91,42 @@ export function CenterCanvas({
   mission,
   branch,
   agents,
-  events,
-  eventsLoading,
-  eventsError,
-  stageError,
+  view,
+  loadError,
+  onRetry,
+  live,
+  activity,
   addingWorkspace,
-  onRetryEvents,
   onAddWorkspace,
   onStartMission,
 }: CenterCanvasProps) {
-  const timelineEndRef = useRef<HTMLDivElement | null>(null);
-  const lastScrolledKeyRef = useRef<string | null>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
-  const missionOpen = mission !== null;
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  /** True while the newest item is in view. New content then stays in view, and never moves a reader. */
+  const atEndRef = useRef(true);
+  const missionId = mission?.id ?? null;
+  const entries = useMemo(() => (view ? buildTimeline(view.events, view.execution.runs) : []), [view]);
+  const recorded = useMemo(() => Map.groupBy(view?.execution.events ?? [], ({ runId }) => runId), [view]);
 
-  // Scroll to the newest item when a mission opens, its stage changes, or a note is added.
-  useEffect(() => {
-    if (!mission) {
-      lastScrolledKeyRef.current = null;
-      return;
-    }
-    if (eventsLoading || events.length === 0) return;
+  // Go to the newest item when a mission opens, and when something is added to its timeline.
+  useLayoutEffect(() => {
+    atEndRef.current = true;
+    const scroller = scrollerRef.current;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, [missionId, entries.length]);
 
-    const latestEvent = events[events.length - 1];
-    if (!latestEvent) return;
-    const latestKey = `${mission.id}:${latestEvent.id}`;
-    if (latestKey !== lastScrolledKeyRef.current && timelineEndRef.current) {
-      lastScrolledKeyRef.current = latestKey;
-      timelineEndRef.current.scrollIntoView({ behavior: 'auto', block: 'end' });
-    }
-  }, [mission, events, eventsLoading]);
-
-  // Stay on the newest item when the dock grows and takes height from the timeline.
+  // Text arrives, a diff opens, or the dock takes height: stay on the newest item.
   useEffect(() => {
     const scroller = scrollerRef.current;
-    if (!missionOpen || !scroller) return;
-    let height = scroller.clientHeight;
+    const content = contentRef.current;
+    if (!scroller || !content) return;
     const observer = new ResizeObserver(() => {
-      const wasAtEnd = scroller.scrollHeight - scroller.scrollTop - height < 8;
-      height = scroller.clientHeight;
-      if (wasAtEnd) scroller.scrollTop = scroller.scrollHeight;
+      if (atEndRef.current) scroller.scrollTop = scroller.scrollHeight;
     });
     observer.observe(scroller);
+    observer.observe(content);
     return () => observer.disconnect();
-  }, [missionOpen]);
+  }, [missionId]);
 
   if (mission === null) {
     const quickActions = [
@@ -150,17 +154,25 @@ export function CenterCanvas({
     );
   }
 
-  const working = agents.filter(
-    (agent) => agent.missionId === mission.id && agent.status !== 'offline' && agent.status !== 'idle',
-  );
+  const running = view?.execution.runs.some((run) => run.status === 'running') ?? false;
+  const checking = activity === 'checking';
+  const showChanges =
+    view !== null &&
+    view.execution.worktree !== null &&
+    !running &&
+    (view.filesError !== null || view.files.length > 0) &&
+    (mission.stage === 'build' || mission.stage === 'verify' || mission.stage === 'ship');
 
   return (
     <main
       ref={scrollerRef}
       aria-label="Mission"
+      onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
+        atEndRef.current = scrollHeight - scrollTop - clientHeight < 24;
+      }}
       className="zone-scroll edge-fade min-h-0 flex-1 px-4"
     >
-      <div className={COLUMN}>
+      <div ref={contentRef} className={COLUMN}>
         <header className="pt-8 pb-7">
           <h1 className="text-title font-bold break-words">{mission.title}</h1>
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-dim">
@@ -189,43 +201,50 @@ export function CenterCanvas({
               </span>
             </p>
           )}
-          {stageError && <ErrorNote message={`Stage not changed: ${stageError}`} className="mt-3" />}
         </header>
 
         <section aria-label="Mission timeline">
-          {eventsLoading ? (
+          {loadError ? (
+            <ErrorNote message={`Could not load the timeline: ${loadError}`} onRetry={onRetry} />
+          ) : view === null ? (
             <p role="status" className="text-dim">
               Loading
             </p>
-          ) : eventsError ? (
-            <ErrorNote
-              message={`Could not load the timeline: ${eventsError}`}
-              onRetry={onRetryEvents}
-            />
           ) : (
             <ol className="space-y-5">
-              {events.map((event) => (
-                <TimelineItem key={event.id} event={event} />
-              ))}
+              {entries.map((entry) => {
+                if ('event' in entry) return <TimelineItem key={`event-${entry.event.id}`} event={entry.event} />;
+                const { run } = entry;
+                const agent = agents.find(({ id }) => id === run.runnerId);
+                return (
+                  <li key={run.id}>
+                    <StreamOutputCard
+                      runnerLabel={agent ? agentLabel(agent) : run.runnerId}
+                      run={run}
+                      events={(run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS}
+                    />
+                  </li>
+                );
+              })}
             </ol>
           )}
         </section>
 
-        {working.length > 0 && (
-          <ul aria-label="Agents on this mission" className="mt-5 space-y-1 text-dim">
-            {working.map((agent) => (
-              <li key={agent.id} className="flex items-center gap-1.5">
-                {agent.status === 'running' ? (
-                  <StatusDot state="active" />
-                ) : (
-                  <TriangleAlert size={14} className="mx-px text-ink" />
-                )}
-                {agentLabel(agent)} · {AGENT_STATUS_LABELS[agent.status]}
-              </li>
-            ))}
-          </ul>
+        {view && showChanges && (
+          <div className="mt-5">
+            {view.filesError ? (
+              <ErrorNote message={`Could not read the changes: ${view.filesError}`} onRetry={onRetry} />
+            ) : (
+              <DiffViewer files={view.files} />
+            )}
+          </div>
         )}
-        <div ref={timelineEndRef} className="h-8" />
+        {view && mission.stage === 'verify' && (checking || view.execution.verifyResults !== null) && (
+          <div className="mt-5">
+            <VerifyPanel results={view.execution.verifyResults ?? []} running={checking} />
+          </div>
+        )}
+        <div className="h-8" />
       </div>
     </main>
   );

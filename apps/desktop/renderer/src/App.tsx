@@ -1,9 +1,7 @@
 import type {
   AgentNode,
   HardwareProfile,
-  LifecycleStage,
   LocalEngineStatus,
-  MissionEvent,
   MissionSession,
   TelemetrySnapshot,
   Workspace,
@@ -17,12 +15,15 @@ import { ErrorNote } from './components/ErrorNote.tsx';
 import { HardwareDrawer } from './components/HardwareDrawer.tsx';
 import { LeftRail, type SystemStatus } from './components/LeftRail.tsx';
 import { NewMissionDialog } from './components/NewMissionDialog.tsx';
+import { StageGate } from './components/execution/StageGate.tsx';
 import { formatIpcError, missionLabel } from './lib/format.ts';
 import {
   type FuseClient,
   type MockHardwarePreset,
   loadFuseClient,
 } from './lib/fuseClient.ts';
+import { listRunners, runnerBlocker } from './lib/runners.ts';
+import { useMission } from './lib/useMission.ts';
 
 export function App() {
   const [client, setClient] = useState<FuseClient | null>(null);
@@ -41,16 +42,6 @@ export function App() {
   const [missionsError, setMissionsError] = useState<string | null>(null);
   const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
 
-  const [events, setEvents] = useState<MissionEvent[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(false);
-  const [eventsError, setEventsError] = useState<string | null>(null);
-  const eventsRequestRef = useRef(0);
-  const selectedMissionIdRef = useRef<string | null>(selectedMissionId);
-  selectedMissionIdRef.current = selectedMissionId;
-
-  const [updatingStage, setUpdatingStage] = useState(false);
-  const [stageError, setStageError] = useState<string | null>(null);
-
   const [agents, setAgents] = useState<AgentNode[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [agentsError, setAgentsError] = useState<string | null>(null);
@@ -63,7 +54,11 @@ export function App() {
   const [engineLoading, setEngineLoading] = useState(true);
   const [engineError, setEngineError] = useState<string | null>(null);
 
+  const [engineSwitching, setEngineSwitching] = useState(false);
+  const [engineSwitchError, setEngineSwitchError] = useState<string | null>(null);
+
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
+  const [chosenRunnerId, setChosenRunnerId] = useState<string | null>(null);
 
   // New Mission dialog state.
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -164,41 +159,23 @@ export function App() {
     [loadAgents, loadEngineStatus],
   );
 
-  const loadMissionEvents = useCallback(
-    async (activeClient: FuseClient, missionId: string, showLoading = true) => {
-      const requestId = ++eventsRequestRef.current;
-      if (showLoading) {
-        setEvents([]);
-        setEventsLoading(true);
-        setEventsError(null);
+  /** The list and the squad follow the mission that is open. A failed refresh keeps what is shown. */
+  const handleMissionChange = useCallback(
+    (updated: MissionSession | null) => {
+      if (!client) return;
+      if (updated) {
+        setMissions((prev) => prev.map((known) => (known.id === updated.id ? updated : known)));
+        return;
       }
-      try {
-        const list = await activeClient.api.listMissionEvents(missionId);
-        if (
-          eventsRequestRef.current === requestId &&
-          selectedMissionIdRef.current === missionId
-        ) {
-          setEvents(list);
-          setEventsError(null);
-        }
-      } catch (reason: unknown) {
-        if (
-          eventsRequestRef.current === requestId &&
-          selectedMissionIdRef.current === missionId
-        ) {
-          setEventsError(formatIpcError(reason));
-        }
-      } finally {
-        if (
-          showLoading &&
-          eventsRequestRef.current === requestId &&
-          selectedMissionIdRef.current === missionId
-        ) {
-          setEventsLoading(false);
-        }
-      }
+      client.api.listMissions().then(setMissions, () => {});
+      client.api.listAgents().then(setAgents, () => {});
     },
-    [],
+    [client],
+  );
+  const { view, loadError, reload, activity, actionError, live, actions } = useMission(
+    client?.api ?? null,
+    selectedMissionId,
+    handleMissionChange,
   );
 
   // Initial data hydration + telemetry subscription with guaranteed cleanup.
@@ -239,20 +216,6 @@ export function App() {
     window.addEventListener('focus', refreshBranches);
     return () => window.removeEventListener('focus', refreshBranches);
   }, [client]);
-
-  // Load events whenever the selected mission changes.
-  useEffect(() => {
-    if (!client) return;
-    setStageError(null);
-    if (!selectedMissionId) {
-      eventsRequestRef.current += 1;
-      setEvents([]);
-      setEventsLoading(false);
-      setEventsError(null);
-      return;
-    }
-    void loadMissionEvents(client, selectedMissionId);
-  }, [client, selectedMissionId, loadMissionEvents]);
 
   const handleAddWorkspace = useCallback(async (): Promise<Workspace | null> => {
     if (!client) return null;
@@ -302,59 +265,6 @@ export function App() {
     [client, dialogInitialTitle],
   );
 
-  const handleChangeStage = useCallback(
-    async (stage: LifecycleStage) => {
-      if (!client || !selectedMissionId || updatingStage) return;
-      const targetMissionId = selectedMissionId;
-      const current = missions.find((m) => m.id === targetMissionId);
-      if (!current || current.stage === stage) return;
-
-      setUpdatingStage(true);
-      setStageError(null);
-      try {
-        const updated = await client.api.updateMissionStage({
-          missionId: targetMissionId,
-          stage,
-        });
-        setMissions((prev) =>
-          prev
-            .map((m) => (m.id === updated.id ? updated : m))
-            .sort((a, b) => b.updatedAt - a.updatedAt),
-        );
-        if (selectedMissionIdRef.current === updated.id) {
-          await loadMissionEvents(client, updated.id, false);
-        }
-      } catch (reason: unknown) {
-        if (selectedMissionIdRef.current === targetMissionId) {
-          setStageError(formatIpcError(reason));
-        }
-      } finally {
-        setUpdatingStage(false);
-      }
-    },
-    [client, loadMissionEvents, missions, selectedMissionId, updatingStage],
-  );
-
-  const handleSendMessage = useCallback(
-    async (missionId: string, text: string) => {
-      if (!client) return;
-      const createdEvent = await client.api.postMissionMessage({ missionId, text });
-      if (selectedMissionIdRef.current === missionId) {
-        setEvents((prev) =>
-          prev.some((ev) => ev.id === createdEvent.id) ? prev : [...prev, createdEvent],
-        );
-      }
-      setMissions((prev) =>
-        prev
-          .map((m) =>
-            m.id === missionId ? { ...m, updatedAt: createdEvent.createdAt } : m,
-          )
-          .sort((a, b) => b.updatedAt - a.updatedAt),
-      );
-    },
-    [client],
-  );
-
   const handleRescanHardware = useCallback(() => {
     if (!client || hardwareScanning) return;
     void runHardwareScan(client, true);
@@ -375,6 +285,23 @@ export function App() {
     void loadEngineStatus(client);
     void loadAgents(client);
   }, [client, loadAgents, loadEngineStatus]);
+
+  const handleSwitchEngine = useCallback(
+    async (on: boolean) => {
+      if (!client) return;
+      setEngineSwitching(true);
+      setEngineSwitchError(null);
+      try {
+        setEngine(await (on ? client.api.startLocalBrain() : client.api.stopLocalBrain()));
+        void loadAgents(client);
+      } catch (reason: unknown) {
+        setEngineSwitchError(formatIpcError(reason));
+      } finally {
+        setEngineSwitching(false);
+      }
+    },
+    [client, loadAgents],
+  );
 
   const handleShowEngine = useCallback(() => {
     const drawer = drawerRef.current;
@@ -417,6 +344,37 @@ export function App() {
   const visibleMissions = activeWorkspace
     ? missions.filter((m) => m.workspacePath === activeWorkspace.path)
     : missions;
+
+  const stage = selectedMission?.stage ?? 'plan';
+  const runners = listRunners(agents);
+  const readyRunners = runners.filter((runner) => runnerBlocker(runner, stage) === null);
+  const runner = readyRunners.find(({ id }) => id === chosenRunnerId) ?? readyRunners[0] ?? null;
+  const planners = runners.filter((candidate) => runnerBlocker(candidate, 'plan') === null);
+  // The first look at the agents takes a few seconds. Until then, do not say that none is ready.
+  const findingAgents = agentsLoading && agents.length === 0;
+  const activeRun = view?.execution.runs.find((run) => run.status === 'running') ?? null;
+  const takesRuns =
+    selectedMission !== null &&
+    selectedMission.status !== 'completed' &&
+    (stage === 'plan' || stage === 'spec' || stage === 'build');
+
+  // Every run starts in a worktree when the workspace is a git repository. A discard deletes it until the next run.
+  const lastDiscard = view?.events.findLast(({ kind }) => kind === 'discarded')?.createdAt ?? 0;
+  const worksInFolder =
+    view !== null &&
+    view.execution.worktree === null &&
+    view.execution.runs.some(({ startedAt }) => startedAt > lastDiscard);
+  const branch = view?.execution.worktree?.branchName ?? activeWorkspace?.branch ?? null;
+
+  function describeSend(): string {
+    if (selectedMission === null) return 'Opens a new mission';
+    if (activeRun) return `${agents.find(({ id }) => id === activeRun.runnerId)?.name ?? 'The agent'} is working`;
+    if (!takesRuns) return 'Saves a note';
+    if (runner === null) return `${findingAgents ? 'Looking for agents' : 'No agent is ready'}. Saves a note`;
+    if (stage === 'build') return worksInFolder ? 'Edits this folder' : 'Edits the worktree';
+    return `Asks for a ${stage}`;
+  }
+
   const hasPanelError = Boolean(
     workspacesError || missionsError || agentsError || hardwareError || engineError,
   );
@@ -463,8 +421,9 @@ export function App() {
             onOpenWorkspace={() => {
               if (activeWorkspace) handleOpenWorkspace(activeWorkspace.path);
             }}
-            updatingStage={updatingStage}
-            onChangeStage={handleChangeStage}
+            execution={view?.execution ?? null}
+            busy={activity !== null}
+            onChangeStage={(next) => void actions.move(next)}
             telemetry={telemetry}
             hardware={hardware}
             engine={engine}
@@ -474,28 +433,49 @@ export function App() {
 
           <CenterCanvas
             mission={selectedMission}
-            branch={activeWorkspace?.branch ?? null}
+            branch={branch}
             agents={agents}
-            events={events}
-            eventsLoading={eventsLoading}
-            eventsError={eventsError}
-            stageError={stageError}
+            view={view}
+            loadError={loadError}
+            onRetry={reload}
+            live={live}
+            activity={activity}
             addingWorkspace={addingWorkspace}
-            onRetryEvents={() => {
-              if (selectedMissionId) void loadMissionEvents(client, selectedMissionId);
-            }}
             onAddWorkspace={handleAddWorkspaceQuiet}
             onStartMission={handleOpenNewMission}
           />
 
+          {selectedMission && view && !findingAgents && (
+            <StageGate
+              key={selectedMission.id}
+              mission={selectedMission}
+              view={view}
+              activity={activity}
+              error={actionError}
+              worksInFolder={worksInFolder}
+              planner={planners.find(({ id }) => id === chosenRunnerId) ?? planners[0] ?? null}
+              builder={runners.find((candidate) => runnerBlocker(candidate, 'build') === null) ?? null}
+              actions={actions}
+            />
+          )}
+
           <CommandDock
             mission={selectedMission}
-            agents={agents}
-            branch={activeWorkspace?.branch ?? null}
+            runners={runners}
+            runner={selectedMission === null || takesRuns ? runner : null}
+            onChooseRunner={setChosenRunnerId}
+            branch={branch}
+            hint={describeSend()}
             startDraft={startDraft}
             onChangeStartDraft={setStartDraft}
             onStartMission={handleOpenNewMission}
-            onSendMessage={handleSendMessage}
+            onSend={(text) => (takesRuns && runner ? actions.run(runner.id, text) : actions.note(text))}
+            busy={activity !== null}
+            running={activeRun !== null}
+            stopping={activity === 'stopping'}
+            onStop={() => {
+              if (activeRun) void actions.stop(activeRun.id);
+            }}
           />
         </div>
 
@@ -509,6 +489,9 @@ export function App() {
           engineLoading={engineLoading}
           engineError={engineError}
           onRefreshEngine={handleRefreshEngine}
+          engineSwitching={engineSwitching}
+          engineSwitchError={engineSwitchError}
+          onSwitchEngine={(on) => void handleSwitchEngine(on)}
           engineSectionRef={engineSectionRef}
           telemetry={telemetry}
           mockControls={

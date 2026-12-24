@@ -3,10 +3,12 @@ import {
   LIFECYCLE_STAGES,
   type LifecycleStage,
   type LocalEngineStatus,
+  type MissionExecution,
   type MissionSession,
   type TelemetrySnapshot,
   type WindowAction,
   type Workspace,
+  stageBlocker,
 } from '@fuse/shared';
 import { TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -68,14 +70,24 @@ function Breadcrumb({
 
 function StagePill({
   mission,
-  updating,
+  execution,
+  busy,
   onChange,
 }: {
   mission: MissionSession | null;
-  updating: boolean;
+  execution: MissionExecution | null;
+  busy: boolean;
   onChange: (stage: LifecycleStage) => void;
 }) {
   const current = mission ? LIFECYCLE_STAGES.indexOf(mission.stage) : -1;
+
+  function blockerOf(stage: LifecycleStage): string | null {
+    if (mission === null) return 'Open a mission to set its stage';
+    if (mission.stage === stage) return null;
+    if (execution === null || busy) return 'Wait until the mission is ready';
+    return stageBlocker(stage, mission.status, execution);
+  }
+
   return (
     <nav aria-label="Mission lifecycle stage">
       <ol className="pill p-1">
@@ -83,10 +95,12 @@ function StagePill({
           <li key={stage} className="flex">
             <button
               type="button"
-              disabled={mission === null || updating}
+              disabled={blockerOf(stage) !== null}
               aria-current={index === current ? 'step' : undefined}
-              title={mission === null ? 'Open a mission to set its stage' : STAGE_DESCRIPTIONS[stage]}
-              onClick={() => onChange(stage)}
+              title={blockerOf(stage) ?? STAGE_DESCRIPTIONS[stage]}
+              onClick={() => {
+                if (index !== current) onChange(stage);
+              }}
               className={`h-6.5 rounded-full px-3 font-medium transition-colors ${
                 index === current
                   ? 'bg-cobalt text-white'
@@ -173,7 +187,10 @@ interface CanvasHeaderProps {
   mission: MissionSession | null;
   missionLabel: string | null;
   onOpenWorkspace: () => void;
-  updatingStage: boolean;
+  /** Null while it loads. */
+  execution: MissionExecution | null;
+  /** True while an action on the mission is not finished. */
+  busy: boolean;
   onChangeStage: (stage: LifecycleStage) => void;
   telemetry: TelemetrySnapshot | null;
   hardware: HardwareProfile | null;
@@ -187,7 +204,8 @@ export function CanvasHeader({
   mission,
   missionLabel,
   onOpenWorkspace,
-  updatingStage,
+  execution,
+  busy,
   onChangeStage,
   telemetry,
   hardware,
@@ -205,7 +223,7 @@ export function CanvasHeader({
           missionLabel={missionLabel}
           onOpenWorkspace={onOpenWorkspace}
         />
-        <StagePill mission={mission} updating={updatingStage} onChange={onChangeStage} />
+        <StagePill mission={mission} execution={execution} busy={busy} onChange={onChangeStage} />
         <div className="flex items-center justify-end gap-3">
           <TelemetryPill
             telemetry={telemetry}

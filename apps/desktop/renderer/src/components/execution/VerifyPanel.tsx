@@ -1,15 +1,11 @@
 import type { VerifyResult } from '@fuse/shared';
 import { Check, ChevronDown, ChevronRight, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
+import { formatDuration } from '../../lib/format.ts';
 
 export interface VerifyPanelProps {
   results: VerifyResult[];
   running: boolean;
-}
-
-function formatDuration(durationMs: number): string {
-  if (durationMs < 1000) return `${Math.round(durationMs)} ms`;
-  return `${(durationMs / 1000).toFixed(1)} s`;
 }
 
 function summarizeResults(results: VerifyResult[]): string {
