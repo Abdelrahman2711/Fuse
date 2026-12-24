@@ -221,7 +221,7 @@ export function BuildEngineGate({
             className="btn h-8 shrink-0 gap-1.5 text-xs"
           >
             <FileText size={14} />
-            View spec
+            View Spec
           </button>
         </div>
 
