@@ -308,22 +308,16 @@ function createMockAuth(): FuseAuthApi {
     };
     items.set('fuse-auth', JSON.stringify(session));
   }
-  const listeners = new Set<() => void>();
-  let waiting: AuthCallback | null = null;
+  const listeners = new Set<(callback: AuthCallback) => void>();
   return {
-    async openSignIn() {
+    async startOAuth() {
       await delay(2500);
-      waiting = { error: 'Sample data has no accounts. Open Fuse as an app to sign in.' };
-      for (const listener of listeners) listener();
+      const error = 'Sample data has no accounts. Open Fuse as an app to sign in.';
+      for (const listener of listeners) listener({ error });
     },
     onCallback(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
-    },
-    async takeCallback() {
-      const callback = waiting;
-      waiting = null;
-      return callback;
     },
     getItem: async (key) => items.get(key) ?? null,
     async setItem(key, value) {

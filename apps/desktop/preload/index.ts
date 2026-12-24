@@ -1,4 +1,5 @@
 import {
+  type AuthCallback,
   type FuseAuthInvokeApi,
   type FuseInvokeApi,
   type FuseIpcApi,
@@ -35,9 +36,8 @@ const subscribe =
 
 const api: FuseIpcApi = {
   auth: {
-    openSignIn: invokeAuth('openSignIn'),
-    onCallback: subscribe<void>(IPC_AUTH_CALLBACK_CHANNEL),
-    takeCallback: invokeAuth('takeCallback'),
+    startOAuth: invokeAuth('startOAuth'),
+    onCallback: subscribe<AuthCallback>(IPC_AUTH_CALLBACK_CHANNEL),
     getItem: invokeAuth('getItem'),
     setItem: invokeAuth('setItem'),
     removeItem: invokeAuth('removeItem'),

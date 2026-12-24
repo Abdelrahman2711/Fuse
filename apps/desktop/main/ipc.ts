@@ -74,7 +74,7 @@ function handleAll<Api extends object>(channels: Record<keyof Api, string>, hand
   }
 }
 
-export function registerIpcHandlers(store: Store): Execution {
+export function registerIpcHandlers(store: Store, showWindow: () => void): Execution {
   let scan: Promise<HardwareProfile> | null = null;
   let scanning = false;
 
@@ -182,6 +182,6 @@ export function registerIpcHandlers(store: Store): Execution {
   };
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
-  handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers());
+  handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
   return execution;
 }

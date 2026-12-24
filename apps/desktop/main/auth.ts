@@ -1,13 +1,13 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { AuthCallback } from '@fuse/shared';
+import { AUTH_CALLBACK_URL, type AuthCallback } from '@fuse/shared';
 
 const MAX_ERROR_CHARS = 200;
 
-/** The sign-in result in a `fuse://auth/callback` address, or null for any other text. */
-export function readAuthCallback(address: string): AuthCallback | null {
-  if (!URL.canParse(address)) return null;
-  const { protocol, host, pathname, searchParams } = new URL(address);
-  if (protocol !== 'fuse:' || host !== 'auth' || pathname !== '/callback') return null;
+/** The sign-in result in a request to the callback server, or null for a request to any other path. */
+export function readAuthCallback(path: string): AuthCallback | null {
+  if (!URL.canParse(path, AUTH_CALLBACK_URL)) return null;
+  const { pathname, searchParams } = new URL(path, AUTH_CALLBACK_URL);
+  if (pathname !== new URL(AUTH_CALLBACK_URL).pathname) return null;
   const code = searchParams.get('code');
   if (code) return { code };
   if (searchParams.get('error') === 'access_denied') return { error: 'Sign-in was cancelled in the browser.' };

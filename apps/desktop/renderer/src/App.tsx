@@ -84,6 +84,7 @@ export function App() {
       <CommandCenter
         client={client}
         account={auth.account}
+        startWithIntake={auth.isNew}
         onSignOut={() => void signOut()}
         onControlWindow={controlWindow}
       />
@@ -100,12 +101,14 @@ export function App() {
 interface CommandCenterProps {
   client: FuseClient;
   account: Account;
+  /** True right after a sign-in. Later starts open the intake only when there is no mission. */
+  startWithIntake: boolean;
   onSignOut: () => void;
   onControlWindow: (action: WindowAction) => void;
 }
 
 /** Everything after sign-in: the intake of a new mission, and the two-pane workspace. */
-function CommandCenter({ client, account, onSignOut, onControlWindow }: CommandCenterProps) {
+function CommandCenter({ client, account, startWithIntake, onSignOut, onControlWindow }: CommandCenterProps) {
   const [mockPreset, setMockPreset] = useState<MockHardwarePreset>(client.getMockPreset?.() ?? 'intel-iris-xe');
 
   // Independent panel states so one failed call never blanks the command center.
@@ -139,7 +142,7 @@ function CommandCenter({ client, account, onSignOut, onControlWindow }: CommandC
   const [chosenRunnerId, setChosenRunnerId] = useState<string | null>(null);
 
   /** Null until the first look at the missions, which decides whether Fuse opens with the intake. */
-  const [intakeOpen, setIntakeOpen] = useState<boolean | null>(null);
+  const [intakeOpen, setIntakeOpen] = useState<boolean | null>(startWithIntake || null);
   /** The idea in progress. The command dock and the intake share it. */
   const [startDraft, setStartDraft] = useState('');
   /** A finished stage that is open for reading. */

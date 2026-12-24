@@ -15,8 +15,8 @@ Fuse is a desktop command center for AI coding agents. It runs cloud agents and 
 
 ## From sign-in to a mission
 
-1. **Sign in** with Google or GitHub, once. The page opens in the system browser and returns to Fuse through `fuse://auth/callback`. The session is encrypted on the PC, so Fuse stays signed in after a restart and also opens offline.
-2. **"What is your idea?"** follows when there is no mission yet, and on every New mission. The user picks the agent and the folder.
+1. **Sign in** with Google or GitHub, once. The page opens in the system browser and returns to Fuse at `http://127.0.0.1:48291/auth/callback`, where Fuse listens only while a sign-in is open. The session is encrypted on the PC, so Fuse stays signed in after a restart and also opens offline.
+2. **"What is your idea?"** follows every sign-in, every start without a mission, and every New mission. The user picks the agent and the folder.
 3. **Questions.** The chosen agent reads the project and asks 3 or 4 questions about the idea, one at a time, with options and room for the user's own words. Any question can be skipped. When the agent cannot answer, a standard set follows with the reason.
 4. **Launch.** The idea and the answers are stored with the mission as its brief. Every agent run of that mission gets them.
 

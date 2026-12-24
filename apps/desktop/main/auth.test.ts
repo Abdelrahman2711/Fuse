@@ -5,25 +5,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSecretStore, isSignInAddress, readAuthCallback } from './auth.ts';
 
-test('only fuse://auth/callback is a sign-in result', () => {
-  assert.deepEqual(readAuthCallback('fuse://auth/callback?code=abc-123'), { code: 'abc-123' });
-  assert.deepEqual(readAuthCallback('fuse://auth/callback?error=access_denied&error_description=The+user+denied'), {
+test('only /auth/callback is a sign-in result', () => {
+  assert.deepEqual(readAuthCallback('/auth/callback?code=abc-123'), { code: 'abc-123' });
+  assert.deepEqual(readAuthCallback('/auth/callback?error=access_denied&error_description=The+user+denied'), {
     error: 'Sign-in was cancelled in the browser.',
   });
-  assert.deepEqual(readAuthCallback('fuse://auth/callback?error=server_error&error_description=Unable+to+exchange'), {
+  assert.deepEqual(readAuthCallback('/auth/callback?error=server_error&error_description=Unable+to+exchange'), {
     error: 'Unable to exchange',
   });
-  assert.deepEqual(readAuthCallback('fuse://auth/callback#access_token=x'), {
-    error: 'The browser sent no sign-in code.',
-  });
-  for (const other of [
-    'C:\\Program Files\\Fuse\\Fuse.exe',
-    '--user-data-dir=C:/x',
-    '.',
-    'fuse://auth/other?code=1',
-    'fuse://evil/callback?code=1',
-    'https://auth/callback?code=1',
-  ]) {
+  assert.deepEqual(readAuthCallback('/auth/callback'), { error: 'The browser sent no sign-in code.' });
+  for (const other of ['/', '//', '/favicon.ico', '/auth/other?code=1', '/auth/callback/x?code=1', '/?code=1']) {
     assert.equal(readAuthCallback(other), null);
   }
 });

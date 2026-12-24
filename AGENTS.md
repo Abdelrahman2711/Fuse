@@ -59,7 +59,7 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 | Checks for Verify | `packages/agent-core/src/verify.ts` |
 | One run per mission, the gates, and storage. Free of Electron, so tests can drive it | `apps/desktop/main/execution.ts` |
 | The page's side of all of it | `apps/desktop/renderer/src/lib/useMission.ts` |
-| Sign-in: the `fuse://` address and the stored session | `apps/desktop/main/sign-in.ts`, `apps/desktop/main/auth.ts` |
+| Sign-in: the callback server and the stored session | `apps/desktop/main/sign-in.ts`, `callback-server.ts`, and `auth.ts` |
 | Sign-in: the page's side | `apps/desktop/renderer/src/lib/useAuth.ts` |
 
 - The renderer uses the gates to disable what would be refused. The main process enforces them.
@@ -68,7 +68,8 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 - Every mission starts from a brief: the idea and the answers. It is the mission's `brief` event, and every prompt carries it.
 - Asking for intake questions only reads, and records nothing. When the agent cannot answer, the standard questions follow with the reason, so the intake never dead-ends.
 - Deleting a mission ends its run, then removes its worktree, branch, and rows. Deleting a workspace removes rows only. Never touch its folder.
-- Sign-in opens in the system browser and returns through `fuse://auth/callback`. Only a missing stored session means signed out: a failed renewal does not, so Fuse also opens offline.
+- Sign-in opens in the system browser and returns to `AUTH_CALLBACK_URL`, a server on `127.0.0.1` that runs only while a sign-in is open. Supabase must list that address. Never put anything from the request into its page.
+- The page exchanges the code, because only its Supabase client holds the matching PKCE verifier. Only a missing stored session means signed out: a failed renewal does not, so Fuse also opens offline.
 - Plan and spec runs only read. Only a build run may edit files.
 - Never touch the user's checkout, except to fast-forward it at Ship.
 - Never delete a worktree with `git worktree remove`: on Windows it can follow a junction out of the folder. Use `removeWorktree`.
@@ -81,7 +82,7 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 - **Character:** exact, steady, current-carrying.
 - **World:** the electrical panel. Obsidian enamel, a glass fuse, one live conductor.
 - **Moment:** the logo on the start screen, and the code card inside a mission. Everything around them stays quiet.
-- **Signature:** the Fuse logo, three parallel cobalt blades. Its geometry and colors are locked in `FuseLogo.tsx`. Never redraw, recolor, outline, or animate it. Use it in the rail header, on the sign-in, intake, and start screens, and as the app icon (`apps/desktop/resources/`) only.
+- **Signature:** the Fuse logo, three parallel cobalt blades. Its geometry and colors are locked in `FuseLogo.tsx`. Never redraw, recolor, outline, or animate it. Use it in the rail header, on the sign-in, intake, and start screens, on the browser page that ends a sign-in, and as the app icon (`apps/desktop/resources/`) only.
 
 ## Layout
 

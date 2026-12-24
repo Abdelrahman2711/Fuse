@@ -1,4 +1,4 @@
-import type { FuseAuthApi } from '@fuse/shared';
+import { AUTH_CALLBACK_URL, type AuthCallback, type FuseAuthApi } from '@fuse/shared';
 import {
   type AuthError,
   createClient,
@@ -20,13 +20,13 @@ export interface Account {
 
 export type AuthState =
   | { status: 'loading' }
-  | { status: 'signed-in'; account: Account }
+  /** `isNew` when the user signed in just now, and not in an earlier session. */
+  | { status: 'signed-in'; account: Account; isNew: boolean }
   /** `waitingFor` is the provider whose page is open in the browser. */
   | { status: 'signed-out'; waitingFor: AuthProvider | null; error: string | null };
 
 const { VITE_SUPABASE_URL: PROJECT_URL, VITE_SUPABASE_ANON_KEY: ANON_KEY } = import.meta.env;
 const SESSION_KEY = 'fuse-auth';
-const CALLBACK_URL = 'fuse://auth/callback';
 const NOT_SET_UP =
   'Sign-in is not set up. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to apps/desktop/.env, then restart Fuse.';
 
@@ -77,10 +77,14 @@ export function useAuth(bridge: FuseAuthApi | null) {
     let active = true;
     let stopListening = () => {};
 
-    const finishSignIn = async (auth: SupabaseClient['auth']) => {
-      const callback = await bridge.takeCallback();
-      if (!callback) return;
-      if ('error' in callback) return fail(callback.error);
+    const finishSignIn = async (auth: SupabaseClient['auth'], callback: AuthCallback) => {
+      if ('error' in callback) {
+        // The browser can fail long after the user pressed Cancel. That is no news to them.
+        setState((prev) =>
+          prev.status === 'signed-out' && prev.waitingFor ? { ...prev, waitingFor: null, error: callback.error } : prev,
+        );
+        return;
+      }
       const { error } = await auth.exchangeCodeForSession(callback.code);
       if (error) fail(explain(error));
     };
@@ -92,11 +96,15 @@ export function useAuth(bridge: FuseAuthApi | null) {
       if (!auth) return fail(NOT_SET_UP);
       // Renewing an expired session takes long without a connection, so show the app first.
       const user = stored ? (JSON.parse(stored) as Partial<Session>).user : undefined;
-      if (user) setState({ status: 'signed-in', account: readAccount(user) });
+      if (user) setState({ status: 'signed-in', account: readAccount(user), isNew: false });
 
       const { subscription } = auth.onAuthStateChange((_event, session) => {
         if (session) {
-          setState({ status: 'signed-in', account: readAccount(session.user) });
+          setState((prev) => ({
+            status: 'signed-in',
+            account: readAccount(session.user),
+            isNew: prev.status === 'signed-in' ? prev.isNew : prev.status === 'signed-out',
+          }));
           return;
         }
         // Offline there may be no usable session now, but it is still stored. Only a missing one means signed out.
@@ -107,13 +115,11 @@ export function useAuth(bridge: FuseAuthApi | null) {
           );
         });
       }).data;
-      const stopCallbacks = bridge.onCallback(() => void finishSignIn(auth));
+      const stopCallbacks = bridge.onCallback((callback) => void finishSignIn(auth, callback));
       stopListening = () => {
         subscription.unsubscribe();
         stopCallbacks();
       };
-      // The browser may have started Fuse with the result.
-      await finishSignIn(auth);
     };
     start().catch((reason: unknown) => fail(formatIpcError(reason)));
 
@@ -131,14 +137,14 @@ export function useAuth(bridge: FuseAuthApi | null) {
       const { data, error } = await auth.signInWithOAuth({
         provider,
         options: {
-          redirectTo: CALLBACK_URL,
+          redirectTo: AUTH_CALLBACK_URL,
           skipBrowserRedirect: true,
           // Otherwise the browser signs the last account in again, with no way to pick another.
           queryParams: { prompt: 'select_account' },
         },
       });
       if (error) throw error;
-      await bridge.openSignIn(data.url);
+      await bridge.startOAuth(data.url);
     } catch (reason: unknown) {
       fail(formatIpcError(reason));
     }
