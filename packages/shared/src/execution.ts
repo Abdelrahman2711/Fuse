@@ -1,6 +1,9 @@
+import type { BuildEngine } from './engine.ts';
 import type { LifecycleStage } from './mission.ts';
+import type { MissionSpec } from './spec-checkpoints.ts';
 
-export type AgentRunnerId = 'claude' | 'antigravity' | 'local-brain';
+/** `cli` is any other command-line agent the user connected. */
+export type AgentRunnerId = 'claude' | 'opencode' | 'cli' | 'antigravity' | 'local-brain';
 
 export type AgentStreamEventType = 'status' | 'text' | 'tool_use' | 'terminal' | 'diff' | 'error' | 'done';
 
@@ -93,6 +96,10 @@ export interface VerifyResult {
 /** Everything Fuse has recorded about a mission's agent work. */
 export interface MissionExecution {
   missionId: string;
+  /** Null only for a mission from before Fuse had specs, until its mentor conversation starts. */
+  spec: MissionSpec | null;
+  /** The engine the user approved for Build, or null. */
+  buildEngine: BuildEngine | null;
   /** Oldest first. */
   runs: AgentRun[];
   /** Oldest first, across all runs. Consecutive `text` pieces of a run are joined. */

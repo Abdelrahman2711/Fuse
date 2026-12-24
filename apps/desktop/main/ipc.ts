@@ -44,6 +44,10 @@ function readBrief({ idea, answers }: MissionBrief): MissionBrief {
   };
 }
 
+const notReady = async (): Promise<never> => {
+  throw new Error('This part of Fuse is not ready yet.');
+};
+
 async function withBranch(workspace: StoredWorkspace) {
   return { ...workspace, branch: await readGitBranch(workspace.path) };
 }
@@ -147,6 +151,15 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Execu
         workspacePath,
         brief: readBrief(brief),
       }),
+    startMentor: notReady,
+    getMentorSession: notReady,
+    sendMentorMessage: notReady,
+    cancelMentorTurn: notReady,
+    setMentorEngine: notReady,
+    lockSpec: notReady,
+    grantEnginePermission: notReady,
+    checkOpenCode: notReady,
+    sendDirectorOrder: notReady,
     deleteMission: execution.deleteMission,
     updateMissionStage: async ({ missionId, stage }) => {
       if (!LIFECYCLE_STAGES.includes(stage)) throw new Error('That lifecycle stage does not exist.');

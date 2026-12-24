@@ -204,7 +204,12 @@ export function eventLabel(event: MissionEvent): string {
     case 'stage-changed':
       return `Moved from ${STAGE_LABELS[event.from]} to ${STAGE_LABELS[event.to]}`;
     case 'message':
+    case 'order':
       return 'You';
+    case 'spec-locked':
+      return 'Spec locked';
+    case 'engine-granted':
+      return 'Build engine approved';
     case 'merged':
       return `Merged ${event.branchName} into ${event.baseBranch}`;
     case 'discarded':

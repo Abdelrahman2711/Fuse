@@ -1,4 +1,6 @@
 import type { FuseAuthApi, FuseAuthInvokeApi } from './auth.ts';
+import type { DirectorDispatchResult, SendDirectorOrderInput } from './director.ts';
+import type { GrantEnginePermissionInput, OpenCodeStatus, SetMentorEngineInput } from './engine.ts';
 import type {
   AgentRunnerId,
   AgentStreamEvent,
@@ -20,6 +22,7 @@ import type {
   UpdateMissionStageInput,
   Workspace,
 } from './mission.ts';
+import type { MentorSession, SendMentorMessageInput, StartMentorInput } from './spec-checkpoints.ts';
 import type { TelemetrySnapshot } from './telemetry.ts';
 
 export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
@@ -59,6 +62,31 @@ export interface FuseIpcApi {
   cancelIntakeQuestions(): Promise<void>;
   /** New missions start in the `plan` stage. The brief becomes the first entry of the timeline. */
   createMission(input: CreateMissionInput): Promise<MissionSession>;
+  /** Creates a mission in the `plan` stage from an idea. The mentor's first question is already in the answer. */
+  startMentor(input: StartMentorInput): Promise<MentorSession>;
+  /** Starts the conversation first for a mission from before Fuse had specs. */
+  getMentorSession(missionId: string): Promise<MentorSession>;
+  /**
+   * Answers the mentor. Resolves with the mentor's reply and the updated spec, and moves the mission to
+   * `spec` after checkpoint 5. Rejects after the lock, and when the turn is cancelled: the message is then not kept.
+   */
+  sendMentorMessage(input: SendMentorMessageInput): Promise<MentorSession>;
+  /** Stops the engine that writes the mentor's reply. Does nothing when none does. */
+  cancelMentorTurn(missionId: string): Promise<void>;
+  /** The user's explicit choice of who writes the mentor's side. The engine gets no folder and no tools. */
+  setMentorEngine(input: SetMentorEngineInput): Promise<MentorSession>;
+  /** Locks the spec for good. Rejects before checkpoint 11. */
+  lockSpec(missionId: string): Promise<MentorSession>;
+
+  /**
+   * Stores the user's approval of a build engine, which replaces the one before it, and opens `build`.
+   * Rejects before the spec is locked, and when a permission that a build needs is off.
+   */
+  grantEnginePermission(input: GrantEnginePermissionInput): Promise<MissionSession>;
+  checkOpenCode(): Promise<OpenCodeStatus>;
+  /** Turns an order in plain English into a prompt for the approved engine, and starts it. */
+  sendDirectorOrder(input: SendDirectorOrderInput): Promise<DirectorDispatchResult>;
+
   /** Stops the mission's run, deletes its worktree and branch and everything on record, and returns what is left. */
   deleteMission(missionId: string): Promise<MissionSession[]>;
   /** For the stage gates only. Rejects with the reason from `stageBlocker` for a move that no gate allows. */
@@ -123,6 +151,15 @@ export const IPC_INVOKE_CHANNELS = {
   askIntakeQuestions: 'intake:ask',
   cancelIntakeQuestions: 'intake:cancel',
   createMission: 'missions:create',
+  startMentor: 'mentor:start',
+  getMentorSession: 'mentor:session',
+  sendMentorMessage: 'mentor:send',
+  cancelMentorTurn: 'mentor:cancel',
+  setMentorEngine: 'mentor:setEngine',
+  lockSpec: 'spec:lock',
+  grantEnginePermission: 'engine:grantPermission',
+  checkOpenCode: 'engine:checkOpenCode',
+  sendDirectorOrder: 'director:sendOrder',
   deleteMission: 'missions:delete',
   updateMissionStage: 'missions:updateStage',
   listMissionEvents: 'missions:listEvents',

@@ -1,3 +1,5 @@
+import type { DirectorDispatch } from './director.ts';
+import type { EnginePermissionGrant } from './engine.ts';
 import type { MissionBrief } from './intake.ts';
 
 export const LIFECYCLE_STAGES = ['plan', 'spec', 'build', 'verify', 'ship'] as const;
@@ -21,7 +23,7 @@ export interface MissionSession {
   updatedAt: number;
 }
 
-export type AgentProvider = 'claude' | 'antigravity' | 'codex' | 'local-brain';
+export type AgentProvider = 'claude' | 'opencode' | 'antigravity' | 'codex' | 'local-brain';
 
 export type AgentStatus = 'offline' | 'idle' | 'running' | 'blocked' | 'error';
 
@@ -59,6 +61,10 @@ export type MissionEvent = MissionEventBase &
     | { kind: 'brief'; brief: MissionBrief }
     | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
     | { kind: 'message'; text: string }
+    | { kind: 'spec-locked' }
+    | { kind: 'engine-granted'; grant: EnginePermissionGrant }
+    /** An order the Director turned into the run `runId`. */
+    | { kind: 'order'; runId: string; dispatch: DirectorDispatch }
     | { kind: 'merged'; branchName: string; baseBranch: string }
     | { kind: 'discarded'; branchName: string }
   );

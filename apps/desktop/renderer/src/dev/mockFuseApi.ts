@@ -331,6 +331,10 @@ function createMockAuth(): FuseAuthApi {
 
 type NewEvent<E = MissionEvent> = E extends MissionEvent ? Omit<E, 'id' | 'missionId'> : never;
 
+const notReady = async (): Promise<never> => {
+  throw new Error('This part of Fuse is not ready yet.');
+};
+
 export function createMockFuseApi(): FuseIpcApi {
   const now = Date.now();
   let workspaces: Workspace[] = [
@@ -440,6 +444,8 @@ export function createMockFuseApi(): FuseIpcApi {
     }
     return {
       missionId,
+      spec: null,
+      buildEngine: null,
       runs,
       events,
       plan: minutesAgo === null ? null : SAMPLE_PLAN,
@@ -598,6 +604,15 @@ export function createMockFuseApi(): FuseIpcApi {
     async cancelIntakeQuestions() {
       askCount += 1;
     },
+    startMentor: notReady,
+    getMentorSession: notReady,
+    sendMentorMessage: notReady,
+    cancelMentorTurn: notReady,
+    setMentorEngine: notReady,
+    lockSpec: notReady,
+    grantEnginePermission: notReady,
+    checkOpenCode: notReady,
+    sendDirectorOrder: notReady,
     async deleteMission(missionId) {
       await delay(400);
       requireMission(missionId);

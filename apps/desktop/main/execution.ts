@@ -141,6 +141,8 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     ]);
     return {
       missionId,
+      spec: null,
+      buildEngine: null,
       runs: store.listRuns(missionId),
       events: store.listRunEvents(missionId),
       plan: store.getPlan(missionId),
