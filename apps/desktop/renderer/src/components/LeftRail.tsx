@@ -13,6 +13,7 @@ import {
   type LucideIcon,
   Plus,
   RefreshCw,
+  Settings,
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import { IS_MAC } from '../lib/platform.ts';
 import type { Account } from '../lib/useAuth.ts';
 import { ErrorNote } from './ErrorNote.tsx';
 import { FuseLogo } from './FuseLogo.tsx';
+import { SETTINGS_DRAWER_ID } from './SettingsDrawer.tsx';
 import { type DotState, StatusDot } from './StatusDot.tsx';
 
 export type SystemStatus = 'ready' | 'scanning' | 'degraded';
@@ -478,6 +480,10 @@ export function LeftRail({
                 ? `${engineState.name} · ${engineState.status}`
                 : 'Checking Local Brain'}
           </span>
+        </button>
+        <button type="button" popoverTarget={SETTINGS_DRAWER_ID} title="API keys and token usage" className="row h-9">
+          <Settings size={14} className="mx-px" />
+          Settings
         </button>
         <AccountRow account={account} onSignOut={onSignOut} />
       </footer>

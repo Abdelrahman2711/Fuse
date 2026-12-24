@@ -270,6 +270,11 @@
     transition-behavior: allow-discrete;
   }
 
+  /* A key with its status, numbers, and buttons fits on one row. */
+  .drawer-wide {
+    width: 640px;
+  }
+
   .drawer:popover-open {
     opacity: 1;
     transform: none;

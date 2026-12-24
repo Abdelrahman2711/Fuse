@@ -281,7 +281,7 @@ export function CenterCanvas({
                 return (
                   <li key={run.id} className="space-y-1">
                     <StreamOutputCard
-                      runnerLabel={agent ? agentLabel(agent) : ENGINE_NAMES.mcp}
+                      runnerLabel={agent ? agentLabel(agent) : ENGINE_NAMES[run.runnerId === 'managed-api' ? 'managed-api' : 'mcp']}
                       run={run}
                       events={(run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS}
                     />

@@ -8,6 +8,8 @@ export type MarkdownBlock =
 export type InlinePart = { kind: 'text' | 'strong' | 'code'; text: string };
 
 const FENCE = /^(\s*)(```+|~~~+)\s*([^\s`]*)[ \t]*([^`]*)$/;
+/** How the local model and the managed API write a file. The same form as in `file-writer.ts`. */
+const FILE = /^\s*<file path="([^"]+)">$/;
 const HEADING = /^#{1,6}\s+(.*?)\s*#*$/;
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
@@ -38,6 +40,20 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
         code.push(inner.startsWith(indent) ? inner.slice(indent.length) : inner.trimStart());
       }
       blocks.push({ kind: 'code', language: language || null, path: path.trim() || null, code: code.join('\n') });
+      open = null;
+      continue;
+    }
+
+    const file = FILE.exec(line);
+    if (file) {
+      const [, path = ''] = file;
+      const code: string[] = [];
+      while (++index < lines.length && (lines[index] ?? '').trim() !== '</file>') code.push(lines[index] ?? '');
+      if (code.length > 1 && code[0]?.startsWith('```') && code.at(-1)?.trim() === '```') {
+        code.shift();
+        code.pop();
+      }
+      blocks.push({ kind: 'code', language: /\.(\w+)$/.exec(path)?.[1] ?? null, path, code: code.join('\n') });
       open = null;
       continue;
     }

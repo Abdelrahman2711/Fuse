@@ -27,6 +27,21 @@ test('a code block that is still arriving is already code', () => {
   ]);
 });
 
+test('a file that a model writes is code, also while it arrives', () => {
+  assert.deepEqual(
+    parseMarkdown(
+      'Two files.\n<file path="src/a.ts">\n# not a heading\n\n  b();\n</file>\n\n<file path="b.css">\n```css\na {}\n```\n</file>\nDone.\n<file path="Makefile">\nall:',
+    ),
+    [
+      { kind: 'paragraph', text: 'Two files.' },
+      { kind: 'code', language: 'ts', path: 'src/a.ts', code: '# not a heading\n\n  b();' },
+      { kind: 'code', language: 'css', path: 'b.css', code: 'a {}' },
+      { kind: 'paragraph', text: 'Done.' },
+      { kind: 'code', language: null, path: 'Makefile', code: 'all:' },
+    ],
+  );
+});
+
 test('bold, code, and links are read inside a line', () => {
   assert.deepEqual(parseInline('Use **the `store`** and `a*b` in [App.tsx](src/App.tsx), 2 ** 3'), [
     { kind: 'text', text: 'Use ' },

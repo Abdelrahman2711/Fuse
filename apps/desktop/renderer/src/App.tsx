@@ -19,6 +19,7 @@ import { CommandDock } from './components/CommandDock.tsx';
 import { ErrorNote } from './components/ErrorNote.tsx';
 import { HardwareDrawer } from './components/HardwareDrawer.tsx';
 import { LeftRail, type SystemStatus } from './components/LeftRail.tsx';
+import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { SignIn } from './components/SignIn.tsx';
 import { BuildEngineGate } from './components/engine-gate/BuildEngineGate.tsx';
 import { StageGate } from './components/execution/StageGate.tsx';
@@ -32,6 +33,7 @@ import {
   loadFuseClient,
 } from './lib/fuseClient.ts';
 import { type Account, useAuth } from './lib/useAuth.ts';
+import { useManagedApi } from './lib/useManagedApi.ts';
 import { useMentor } from './lib/useMentor.ts';
 import { useMission } from './lib/useMission.ts';
 
@@ -157,6 +159,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const [inspected, setInspected] = useState<{ missionId: string; stage: LifecycleStage } | null>(null);
 
   const drawerRef = useRef<HTMLElement | null>(null);
+  const settingsRef = useRef<HTMLElement | null>(null);
   const engineSectionRef = useRef<HTMLElement | null>(null);
 
   const loadWorkspaces = useCallback(async (activeClient: FuseClient) => {
@@ -250,6 +253,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     handleMissionChange,
   );
   const mentor = useMentor(client.api, selectedMissionId, handleMissionChange);
+  const managedApi = useManagedApi(client.api.managedApi);
 
   // Initial data hydration + telemetry subscription with guaranteed cleanup.
   useEffect(() => {
@@ -459,11 +463,12 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const activeRun = view?.execution.runs.find((run) => run.status === 'running') ?? null;
   const branch = view?.execution.worktree?.branchName ?? activeWorkspace?.branch ?? null;
   const engineLabel = screen === 'work' && stage === 'build' && buildEngine ? engineName(buildEngine.config) : null;
-  const mentorEngines = listMentorEngines(agents, engine);
+  const mentorEngines = listMentorEngines(agents, engine, managedApi.keys);
 
   function describeSend(): string {
     if (selectedMission === null) return 'Opens a new mission';
     if (activeRun) return `${engineLabel ?? 'The engine'} is working`;
+    if (activity === 'starting' && buildEngine?.config.engine === 'managed-api') return 'The Director is planning';
     return engineLabel ? `Runs ${engineLabel}` : 'Saves a note';
   }
 
@@ -536,6 +541,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             hardware={hardware}
             engine={engine}
             hardwareFailed={Boolean(hardwareError || engineError)}
+            usage={managedApi.keys?.length || managedApi.usage?.dailyTotalTokens ? managedApi.usage : null}
+            onOpenUsage={() => settingsRef.current?.showPopover()}
             onControlWindow={onControlWindow}
           />
 
@@ -580,6 +587,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
                 hardware={hardware}
                 ollama={engine?.runtimes.ollama ?? null}
                 localBrain={engine && localBrainFit(engine)}
+                apiKeys={managedApi.keys}
                 onViewSpec={() => inspectStage('spec')}
                 onGrant={(config, permissions) => {
                   setGranting(config.engine);
@@ -665,6 +673,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
           </div>
         </div>
 
+        <SettingsDrawer drawerRef={settingsRef} managedApi={managedApi} />
         <HardwareDrawer
           drawerRef={drawerRef}
           hardware={hardware}

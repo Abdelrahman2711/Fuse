@@ -1,10 +1,13 @@
-import type {
-  BuildEngineType,
-  EngineConfig,
-  EnginePermissions,
-  HardwareProfile,
-  LocalRuntime,
-  OpenCodeStatus,
+import {
+  API_PROVIDER_IDS,
+  API_PROVIDER_NAMES,
+  type ApiKeyEntry,
+  type BuildEngineType,
+  type EngineConfig,
+  type EnginePermissions,
+  type HardwareProfile,
+  type LocalRuntime,
+  type OpenCodeStatus,
 } from '@fuse/shared';
 import { Check, ChevronDown, FileText, RefreshCw } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -16,6 +19,7 @@ import {
   shortGpuName,
 } from '../../lib/format.ts';
 import { ErrorNote } from '../ErrorNote.tsx';
+import { SETTINGS_DRAWER_ID } from '../SettingsDrawer.tsx';
 import { StatusDot } from '../StatusDot.tsx';
 import { CommandWell } from './CommandWell.tsx';
 import { PermissionChecks } from './PermissionChecks.tsx';
@@ -35,6 +39,8 @@ export interface BuildEngineGateProps {
   ollama: LocalRuntime | null;
   /** Null when no model fits this PC, or while it is scanned */
   localBrain: LocalBrainFit | null;
+  /** The key pool, or null until it was read */
+  apiKeys: ApiKeyEntry[] | null;
   /** Goes back to read the locked spec */
   onViewSpec: () => void;
   onGrant: (config: EngineConfig, permissions: EnginePermissions) => void;
@@ -43,13 +49,20 @@ export interface BuildEngineGateProps {
   error: string | null;
 }
 
-type SelectableEngine = 'mcp' | 'opencode' | 'local-brain';
-
 const EMPTY_PERMISSIONS: EnginePermissions = {
   allowWorkspaceRW: false,
   allowGitWorktree: false,
   allowTerminal: false,
 };
+
+/** For the two engines that ask for all three in one sentence. */
+const ALL_PERMISSIONS: EnginePermissions = {
+  allowWorkspaceRW: true,
+  allowGitWorktree: true,
+  allowTerminal: true,
+};
+
+const listNames = new Intl.ListFormat('en-US');
 
 function allGranted(permissions: EnginePermissions): boolean {
   return permissions.allowWorkspaceRW && permissions.allowGitWorktree && permissions.allowTerminal;
@@ -115,6 +128,37 @@ function EngineCardHeader({
   );
 }
 
+/** One sentence that stands for all three permissions. */
+function ConfirmCheck({
+  checked,
+  disabled,
+  onChange,
+  children,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label
+      className={`option items-start ${disabled ? 'cursor-default opacity-45 hover:border-line hover:text-dim' : ''}`}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        className="sr-only"
+      />
+      <span aria-hidden="true" className="option-mark mt-0.5 rounded">
+        {checked && <Check size={12} strokeWidth={2.5} />}
+      </span>
+      <span className="min-w-0 flex-1 text-sm text-ink">{children}</span>
+    </label>
+  );
+}
+
 export function BuildEngineGate({
   title,
   suggestedCommand,
@@ -124,29 +168,32 @@ export function BuildEngineGate({
   hardware,
   ollama,
   localBrain,
+  apiKeys,
   onViewSpec,
   onGrant,
   granting,
   error,
 }: BuildEngineGateProps): ReactNode {
-  const [openEngine, setOpenEngine] = useState<SelectableEngine | null>(null);
+  const [openEngine, setOpenEngine] = useState<BuildEngineType | null>(null);
   const [command, setCommand] = useState(suggestedCommand);
   const [commandTouched, setCommandTouched] = useState(false);
   const [mcpPermissions, setMcpPermissions] = useState<EnginePermissions>(EMPTY_PERMISSIONS);
   const [openCodePermissions, setOpenCodePermissions] =
     useState<EnginePermissions>(EMPTY_PERMISSIONS);
   const [localBrainConfirmed, setLocalBrainConfirmed] = useState(false);
+  const [managedConfirmed, setManagedConfirmed] = useState(false);
 
   const mcpPanelId = useId();
   const mcpCommandId = useId();
   const openCodePanelId = useId();
   const localBrainPanelId = useId();
+  const managedPanelId = useId();
 
   const isGranting = granting !== null;
   const effectiveCommand = commandTouched ? command : suggestedCommand;
   const trimmedCommand = effectiveCommand.trim();
 
-  function toggleCard(engine: SelectableEngine) {
+  function toggleCard(engine: BuildEngineType) {
     if (isGranting) return;
     setOpenEngine((current) => (current === engine ? null : engine));
   }
@@ -191,6 +238,20 @@ export function BuildEngineGate({
     localBrain.fits &&
     localBrain.modelReady &&
     localBrainConfirmed;
+
+  const activeKeys = (apiKeys ?? []).filter(({ status }) => status === 'active');
+  const managedReady = activeKeys.length > 0;
+  const managedStatus =
+    apiKeys === null
+      ? 'Checking'
+      : managedReady
+        ? `${activeKeys.length} active ${activeKeys.length === 1 ? 'key' : 'keys'}`
+        : 'No active key';
+  const managedProviders = listNames.format(
+    API_PROVIDER_IDS.filter((id) => activeKeys.some(({ provider }) => provider === id)).map(
+      (id) => API_PROVIDER_NAMES[id],
+    ),
+  );
 
   const localHardwareLine = hardware !== null ? hardwareSummary(hardware) : '';
   const modelDetails = localBrain
@@ -472,28 +533,14 @@ export function BuildEngineGate({
                       </div>
                     )}
 
-                    <label
-                      className={`option items-start ${
-                        isGranting
-                          ? 'cursor-default opacity-45 hover:border-line hover:text-dim'
-                          : ''
-                      }`}
+                    <ConfirmCheck
+                      checked={localBrainConfirmed}
+                      disabled={isGranting}
+                      onChange={setLocalBrainConfirmed}
                     >
-                      <input
-                        type="checkbox"
-                        checked={localBrainConfirmed}
-                        disabled={isGranting}
-                        onChange={(event) => setLocalBrainConfirmed(event.target.checked)}
-                        className="sr-only"
-                      />
-                      <span aria-hidden="true" className="option-mark mt-0.5 rounded">
-                        {localBrainConfirmed && <Check size={12} strokeWidth={2.5} />}
-                      </span>
-                      <span className="min-w-0 flex-1 text-sm text-ink">
-                        Allow Ollama to run this model and write files in this workspace, in its own
-                        git worktree, and run the project&apos;s checks
-                      </span>
-                    </label>
+                      Allow Ollama to run this model and write files in this workspace, in its own
+                      git worktree, and run the project&apos;s checks
+                    </ConfirmCheck>
 
                     {error && <ErrorNote message={error} />}
 
@@ -502,14 +549,7 @@ export function BuildEngineGate({
                         type="button"
                         disabled={!canGrantLocalBrain}
                         onClick={() =>
-                          onGrant(
-                            { engine: 'local-brain', modelId: localBrain.modelId },
-                            {
-                              allowWorkspaceRW: true,
-                              allowGitWorktree: true,
-                              allowTerminal: true,
-                            },
-                          )
+                          onGrant({ engine: 'local-brain', modelId: localBrain.modelId }, ALL_PERMISSIONS)
                         }
                         className="btn btn-primary"
                       >
@@ -523,19 +563,55 @@ export function BuildEngineGate({
             )}
           </section>
 
-          {/* Card 4: Fuse Managed API (Coming Next) */}
-          <section className="card px-4 py-3.5 shadow-specular">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-sm font-medium text-dim">Fuse Managed API (Tokens)</p>
-                <p className="text-xs break-words text-dim">
-                  Run builds through Fuse&apos;s hosted model pool with usage metered per mission
-                </p>
+          {/* Card 4: Fuse Managed API */}
+          <section className="card shadow-specular">
+            <EngineCardHeader
+              name="Fuse Managed API (Tokens)"
+              description="Build through your own pool of API keys, with the tokens counted per mission"
+              status={managedStatus}
+              dotState={apiKeys === null ? undefined : managedReady ? 'on' : 'off'}
+              expanded={openEngine === 'managed-api'}
+              panelId={managedPanelId}
+              disabled={isGranting}
+              onToggle={() => toggleCard('managed-api')}
+            />
+            {openEngine === 'managed-api' && (
+              <div id={managedPanelId} className="space-y-4 px-4 pt-1 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="min-w-0 flex-1 text-xs text-dim">
+                    {managedReady
+                      ? 'When a key reaches its limit, Fuse goes on with the next key, then with the next provider'
+                      : 'Add a key of NVIDIA NIM, Groq, Mistral, or Cloudflare to use this engine'}
+                  </p>
+                  <button type="button" popoverTarget={SETTINGS_DRAWER_ID} className="btn h-8 text-xs">
+                    {managedReady ? 'Manage keys' : 'Add a key'}
+                  </button>
+                </div>
+                {managedReady && (
+                  <ConfirmCheck checked={managedConfirmed} disabled={isGranting} onChange={setManagedConfirmed}>
+                    Allow Fuse to send the spec, your orders, and this project&apos;s files to {managedProviders}, write
+                    the files they answer with in a git worktree of its own, and run the project&apos;s checks
+                    <span className="mt-0.5 block text-xs text-dim">
+                      Files that hold secrets, such as .env, are never sent. A provider you add a key for later gets the
+                      same files
+                    </span>
+                  </ConfirmCheck>
+                )}
+                {error && <ErrorNote message={error} />}
+                {managedReady && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isGranting || !managedConfirmed}
+                      onClick={() => onGrant({ engine: 'managed-api' }, ALL_PERMISSIONS)}
+                      className="btn btn-primary"
+                    >
+                      {granting === 'managed-api' ? 'Connecting' : 'Use Fuse Managed API'}
+                    </button>
+                  </div>
+                )}
               </div>
-              <span className="pill h-6 shrink-0 px-2.5 text-micro whitespace-nowrap text-dim">
-                Managed Key Pool &amp; Token Metering — Coming Next
-              </span>
-            </div>
+            )}
           </section>
         </div>
       </div>

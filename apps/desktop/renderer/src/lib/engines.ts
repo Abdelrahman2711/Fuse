@@ -1,4 +1,4 @@
-import type { AgentNode, BuildEngineType, EngineConfig, LocalEngineStatus } from '@fuse/shared';
+import type { AgentNode, ApiKeyEntry, BuildEngineType, EngineConfig, LocalEngineStatus } from '@fuse/shared';
 
 export interface LocalBrainFit {
   /** For example "qwen3.5:4b" */
@@ -64,10 +64,16 @@ function localBrainBlocker(status: LocalEngineStatus): string | null {
   return fits ? null : 'Not enough free RAM';
 }
 
+function managedApiBlocker(keys: ApiKeyEntry[] | null): string | null {
+  if (keys === null) return 'Not checked yet';
+  return keys.some(({ status }) => status === 'active') ? null : 'No active key. Add one in Settings';
+}
+
 /** What can write the mentor's side. Each one starts only after the user allows it. */
 export function listMentorEngines(
   agents: AgentNode[],
   status: LocalEngineStatus | null,
+  keys: ApiKeyEntry[] | null,
 ): (MentorEngineOption & { config: EngineConfig })[] {
   const cliBlocker = (id: string) => {
     const agent = agents.find((known) => known.id === id);
@@ -96,6 +102,14 @@ export function listMentorEngines(
       name: 'Local Brain',
       blocker: status ? localBrainBlocker(status) : 'Not checked yet',
       consent: `Starts Ollama and runs ${modelId} for each reply. The conversation stays on this PC`,
+    },
+    {
+      engine: 'managed-api',
+      config: { engine: 'managed-api' },
+      name: ENGINE_NAMES['managed-api'],
+      blocker: managedApiBlocker(keys),
+      consent:
+        'Sends this conversation to the providers in your key pool for each reply. They get no project files and no tools',
     },
   ];
 }

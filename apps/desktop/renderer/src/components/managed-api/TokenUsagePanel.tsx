@@ -1,133 +1,85 @@
 import {
+  AGENT_ROLE_NAMES,
   API_PROVIDER_IDS,
   API_PROVIDER_NAMES,
-  AGENT_ROLE_NAMES,
   FUSE_AGENT_ROLES,
   type TokenUsageSummary,
 } from '@fuse/shared';
-import { type ReactElement, type ReactNode } from 'react';
 import { formatNumber } from '../../lib/format.ts';
 
-export interface TokenUsagePanelProps {
-  usage: TokenUsageSummary;
-}
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
-export interface TokenUsagePillProps {
-  usage: TokenUsageSummary;
-  onOpen(): void;
-}
-
-type UsageRow = {
-  name: string;
-  value: number;
-  percent: number;
-};
-
-export function TokenUsagePanel({ usage }: TokenUsagePanelProps): ReactElement {
+function Figure({ label, tokens, detail }: { label: string; tokens: number; detail: string | null }) {
   return (
-    <section className="card shadow-specular p-4">
-      <div className="flex flex-wrap gap-6 items-baseline">
-        <UsageFigure label="This session" value={usage.sessionInputTokens + usage.sessionOutputTokens}>
-          <div className="mt-0.5 flex gap-4 text-xs text-dim tabular-nums">
-            <span>in {formatNumber(usage.sessionInputTokens)}</span>
-            <span>out {formatNumber(usage.sessionOutputTokens)}</span>
-          </div>
-        </UsageFigure>
-        <UsageFigure label="Today" value={usage.dailyTotalTokens} />
-        {usage.remainingBalance !== null && <UsageFigure label="Balance left" value={usage.remainingBalance} />}
-      </div>
-      <div className="mt-6 space-y-4">
-        <UsageList label="By provider" rows={providerUsageRows(usage)} />
-        <UsageList label="By role" rows={roleUsageRows(usage)} />
-      </div>
-    </section>
-  );
-}
-
-export function TokenUsagePill({ usage, onOpen }: TokenUsagePillProps): ReactElement {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label={`${formatNumber(usage.dailyTotalTokens)} tokens`}
-      className="pill h-7 shrink-0 px-2.5 font-mono text-xs tabular-nums text-ink whitespace-nowrap"
-    >
-      {shortTokenLabel(usage.dailyTotalTokens)}
-    </button>
-  );
-}
-
-function UsageFigure({
-  label,
-  value,
-  children,
-}: {
-  label: string;
-  value: number;
-  children?: ReactNode;
-}): ReactElement {
-  return (
-    <div className="space-y-0.5">
-      <p className="text-xs text-dim">{label}</p>
-      <p className="font-mono text-base font-medium text-ink tabular-nums">{formatNumber(value)}</p>
-      {children !== undefined && (
-        <div className="mt-0.5 flex gap-4 text-xs text-dim tabular-nums">{children}</div>
-      )}
+    <div>
+      <dt className="text-xs text-dim">{label}</dt>
+      <dd className="mt-0.5 text-title font-bold">{formatNumber(tokens)}</dd>
+      {detail && <dd className="mt-0.5 font-mono text-xs text-dim">{detail}</dd>}
     </div>
   );
 }
 
-function UsageList({ label, rows }: { label: string; rows: UsageRow[] }): ReactElement | null {
-  if (rows.length === 0) return null;
+function Shares({ label, total, rows }: { label: string; total: number; rows: { name: string; tokens: number }[] }) {
   return (
-    <section className="space-y-2">
-      <p className="text-xs text-dim">{label}</p>
-      {rows.map((row) => (
-        <div key={row.name} className="flex min-w-0 items-baseline justify-between gap-3">
-          <span className="text-xs text-ink">{row.name}</span>
-          <div className="min-w-0 flex-1 h-1 overflow-hidden rounded-full bg-well">
-            <div className="h-full bg-dim" style={{ width: `${Math.round(row.percent)}%` }} />
-          </div>
-          <span className="shrink-0 font-mono text-xs text-ink tabular-nums text-right">
-            {formatNumber(row.value)}
-          </span>
-        </div>
-      ))}
+    <section aria-label={label}>
+      <h4 className="mb-1 text-xs font-medium text-dim">{label}</h4>
+      <ul>
+        {rows.map(({ name, tokens }) => (
+          <li key={name} className="grid h-7 grid-cols-[72px_minmax(0,1fr)_64px] items-center gap-3 text-xs">
+            <span className="truncate">{name}</span>
+            <span aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-well">
+              <span className="block h-full rounded-full bg-dim" style={{ width: `${(tokens / total) * 100}%` }} />
+            </span>
+            <span className="text-right font-mono text-dim">{formatNumber(tokens)}</span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
 
-function providerUsageRows(usage: TokenUsageSummary): UsageRow[] {
-  const total = usage.dailyTotalTokens;
-  const rows: UsageRow[] = [];
-  for (const provider of API_PROVIDER_IDS) {
-    const value = usage.byProvider[provider];
-    if (value <= 0) continue;
-    rows.push({
-      name: API_PROVIDER_NAMES[provider],
-      value,
-      percent: total > 0 ? (value / total) * 100 : 0,
-    });
-  }
-  return rows;
+export function TokenUsagePanel({ usage }: { usage: TokenUsageSummary }) {
+  const { sessionInputTokens, sessionOutputTokens, dailyTotalTokens, byProvider, byRole, remainingBalance } = usage;
+  return (
+    <section aria-label="Token usage" className="card px-4 pt-3 pb-4 shadow-specular">
+      <h3 className="flex h-7 items-center font-medium">Token usage</h3>
+      <dl className="mt-3 grid grid-cols-2 gap-x-8 gap-y-4">
+        <Figure label="Today" tokens={dailyTotalTokens} detail={null} />
+        <Figure
+          label="This session"
+          tokens={sessionInputTokens + sessionOutputTokens}
+          detail={`${formatNumber(sessionInputTokens)} in · ${formatNumber(sessionOutputTokens)} out`}
+        />
+        {remainingBalance !== null && <Figure label="Balance left" tokens={remainingBalance} detail={null} />}
+      </dl>
+      {dailyTotalTokens > 0 && (
+        <div className="mt-5 grid grid-cols-2 gap-8">
+          <Shares
+            label="Today by provider"
+            total={dailyTotalTokens}
+            rows={API_PROVIDER_IDS.map((id) => ({ name: API_PROVIDER_NAMES[id], tokens: byProvider[id] }))}
+          />
+          <Shares
+            label="Today by role"
+            total={dailyTotalTokens}
+            rows={FUSE_AGENT_ROLES.map((role) => ({ name: AGENT_ROLE_NAMES[role], tokens: byRole[role] }))}
+          />
+        </div>
+      )}
+    </section>
+  );
 }
 
-function roleUsageRows(usage: TokenUsageSummary): UsageRow[] {
-  const total = usage.dailyTotalTokens;
-  const rows: UsageRow[] = [];
-  for (const role of FUSE_AGENT_ROLES) {
-    const value = usage.byRole[role];
-    if (value <= 0) continue;
-    rows.push({
-      name: AGENT_ROLE_NAMES[role],
-      value,
-      percent: total > 0 ? (value / total) * 100 : 0,
-    });
-  }
-  return rows;
-}
-
-function shortTokenLabel(value: number): string {
-  if (value >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}K tokens`;
-  return `${formatNumber(value)} tokens`;
+export function TokenUsagePill({ usage, onOpen }: { usage: TokenUsageSummary; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`${formatNumber(usage.dailyTotalTokens)} tokens today. Open Settings`}
+      title={`${formatNumber(usage.dailyTotalTokens)} tokens today`}
+      className="pill h-8 shrink-0 px-3 font-mono whitespace-nowrap"
+    >
+      {compact.format(usage.dailyTotalTokens)} tokens
+    </button>
+  );
 }

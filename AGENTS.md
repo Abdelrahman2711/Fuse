@@ -42,9 +42,11 @@ Boundaries that hold no matter who writes the code:
 
 `npm run typecheck` fails if any of the three is missing. A `null` metric means "not measured": leave it out of the UI, and never show it as zero.
 
+The key pool is grouped under `window.fuse.managedApi`: its type is in `packages/shared/src/managed-api.ts`, its channels are in `IPC_MANAGED_API_CHANNELS`, and its handlers are in `apps/desktop/main/managed-api.ts`.
+
 The sign-in methods are grouped under `window.fuse.auth`: their type is in `packages/shared/src/auth.ts`, their channels are in `IPC_AUTH_CHANNELS`, and their handlers are in `apps/desktop/main/sign-in.ts`.
 
-`onRunEvent` and `onTelemetry` are the two streams. A run's last event (`done` or `error`) is sent only after the run is on record, so the page reads `getMissionExecution` again when it arrives.
+`onRunEvent`, `onTelemetry`, and `managedApi.onKeyUpdate` are the streams. A run's last event (`done` or `error`) is sent only after the run is on record, so the page reads `getMissionExecution` again when it arrives.
 
 Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at their secure defaults.
 
@@ -56,7 +58,9 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 | The 11 checkpoints and the spec's fields | `packages/shared/src/spec-checkpoints.ts` |
 | The Mentor: guided questions, the engine prompt, the parser, and `MISSION_SPEC.md` | `packages/agent-core/src/mentor/` |
 | The Director: from an order to the engine's prompt | `packages/agent-core/src/director/` |
-| The key pool for the later managed API. Types and logic only | `packages/agent-core/src/providers/` |
+| The managed API: key rotation, failover between providers, token counts, and key checks | `packages/agent-core/src/providers/` |
+| Providers, endpoints, and the models of each role | `packages/shared/src/managed-api.ts` |
+| The key vault and the token ledger. Free of Electron | `apps/desktop/main/managed-api-store.ts` |
 | Agent runners, one per CLI or engine | `packages/agent-core/src/runners/` |
 | Worktrees, diffs, and merges | `packages/agent-core/src/git/` |
 | Checks for Verify | `packages/agent-core/src/verify.ts` |
@@ -65,15 +69,20 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 | One run per mission, the gates, and storage. Free of Electron, so tests can drive it | `apps/desktop/main/execution.ts` |
 | The page's side of the conversation | `apps/desktop/renderer/src/lib/useMentor.ts` |
 | The page's side of orders, runs, and checks | `apps/desktop/renderer/src/lib/useMission.ts` |
+| The page's side of the key pool | `apps/desktop/renderer/src/lib/useManagedApi.ts` |
 | Sign-in: the callback server and the stored session | `apps/desktop/main/sign-in.ts`, `callback-server.ts`, and `auth.ts` |
 | Sign-in: the page's side | `apps/desktop/renderer/src/lib/useAuth.ts` |
 
 - The renderer uses the gates to disable what would be refused. The main process enforces them.
 - Only a stage gate moves a mission. A click on the lifecycle bar opens a finished stage for reading, and nothing else.
 - Rename a stage in `STAGE_LABELS` only. Never write a stage name into a component.
-- **Nothing runs without a grant.** Fuse never starts `claude`, `opencode`, `ollama`, or any other command for a mission, and never reads its folder, unless SQLite holds an `EnginePermissionGrant` for that mission and engine. The checks are in the main process, not only in the UI. Finding out whether a program is installed is a PATH lookup, never a run of it.
-- Two buttons are their own permission: Start for Ollama in the hardware drawer, and Run checks in Verify, which needs the build grant too.
+- **Nothing runs without a grant.** Fuse never starts `claude`, `opencode`, `ollama`, or any other command for a mission, and never reads its folder, unless SQLite holds an `EnginePermissionGrant` for that mission and engine. The checks are in the main process, not only in the UI. Finding out whether a program is installed is a PATH lookup, never a run of it. The same holds for the managed API: without the grant, no request leaves for a mission.
+- Three buttons are their own permission: Start for Ollama in the hardware drawer, Verify Pool in Settings, which sends one tiny request with each key, and Run checks in Verify, which needs the build grant too.
 - A build needs all three permissions. An engine linked to the Mentor has a grant with all three off: it gets the conversation, no files, no tools, and an empty temporary folder.
+- A key's secret goes from the import box to the vault, and never comes back: not over IPC, not into a log, an error, or a run event. The vault stores it encrypted by the operating system, and refuses to store it when that encryption is missing.
+- The managed API sends the project's files to cloud providers. `isSecretFile` in `file-writer.ts` keeps `.env`, keys, and credentials out. Extend it, never bypass it.
+- Every answered request goes into the token ledger, a key check included. When a provider sends no usage, the count is an estimate from the length of the text.
+- The Director asks a model for a plan only when the managed API builds. Without an answer, the order goes out without a plan.
 - When the linked engine cannot answer, the guided question follows with the reason, so the conversation never dead-ends.
 - A locked spec never changes. Build opens only after the lock and an approved build engine. Discarding returns to Build.
 - The engine's prompt comes only from `directOrder`. It is stored with the order, and the page shows it. Never add to a prompt after that.
@@ -99,10 +108,11 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 
 Two panes, with no permanent right sidebar. Sign-in and "What is your idea?" come before them, each as one centered column on the bare shell (`FocusFrame.tsx`). The Mentor conversation and the build engine gate fill the canvas next to the rail.
 
-- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Agent squad, and at the bottom the engine status row and the account row with Sign out.
+- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Agent squad, and at the bottom the engine status row, the Settings row, and the account row with Sign out.
 - **Canvas:** one raised container, inset 8px from the top, right, and bottom of the window. It holds a 56px header, a content column of at most 780px, and the command dock.
-- **Header:** breadcrumb on the left, the 5-stage switch in the center, the telemetry pill and window buttons on the right.
+- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once there is a key, the telemetry pill, and the window buttons.
 - **Hardware drawer:** slides over the canvas from the telemetry pill or the engine row. It never moves the content under it.
+- **Settings drawer:** the same kind of drawer, 640px wide, with the key pool and the token usage. It opens from the Settings row in the rail, from the token pill in the header, and from the Fuse Managed API card at the engine gate.
 
 The window works down to 1180 x 720 without overflow.
 

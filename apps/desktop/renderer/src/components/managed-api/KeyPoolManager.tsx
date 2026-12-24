@@ -1,18 +1,18 @@
 import {
-  type ApiProviderId,
-  type ImportKeysInput,
-  type ImportKeysResult,
-  type KeyHealthCheckResult,
   API_PROVIDER_IDS,
   API_PROVIDER_NAMES,
   type ApiKeyEntry,
   type ApiKeyStatus,
+  type ApiProviderId,
+  type ImportKeysInput,
+  type ImportKeysResult,
+  type KeyHealthCheckResult,
 } from '@fuse/shared';
-import { RefreshCw, X } from 'lucide-react';
-import { type ReactElement, useEffect, useRef, useState } from 'react';
-import { formatClockTime, formatDuration, formatNumber } from '../../lib/format.ts';
+import { RefreshCw, Trash2 } from 'lucide-react';
+import { type KeyboardEvent, useId, useState } from 'react';
+import { formatClockTime, formatDuration, formatIpcError, formatNumber } from '../../lib/format.ts';
 import { ErrorNote } from '../ErrorNote.tsx';
-import { StatusDot, type DotState } from '../StatusDot.tsx';
+import { type DotState, StatusDot } from '../StatusDot.tsx';
 
 export interface KeyPoolManagerProps {
   /** Every key in the vault, oldest first. */
@@ -28,7 +28,153 @@ export interface KeyPoolManagerProps {
   onRemove(keyId: string): Promise<void>;
 }
 
-export function KeyPoolManager({
+const STATUS_LABELS: Record<ApiKeyStatus, string> = {
+  active: 'Active',
+  cooldown: 'Cooldown',
+  exhausted: 'Quota / 402',
+  invalid: 'Invalid',
+  disabled: 'Disabled',
+};
+
+function describeImport({ added, duplicates, rejected }: ImportKeysResult): string {
+  const parts = [
+    added > 0 && `${formatNumber(added)} added`,
+    duplicates > 0 && `${formatNumber(duplicates)} already in the vault`,
+    rejected > 0 && `${formatNumber(rejected)} not a key of this provider`,
+  ];
+  return parts.filter(Boolean).join(', ') || 'No keys added';
+}
+
+function describeCheck(result: KeyHealthCheckResult): string {
+  if (result.ok) return formatDuration(result.latencyMs);
+  return result.httpStatus === null ? 'No answer' : `HTTP ${result.httpStatus}`;
+}
+
+function KeyRow({
+  entry,
+  result,
+  waiting,
+  onToggle,
+  onRemove,
+}: {
+  entry: ApiKeyEntry;
+  result: KeyHealthCheckResult | undefined;
+  /** True while a check runs that has not reached this key. */
+  waiting: boolean;
+  onToggle: (enabled: boolean) => Promise<void>;
+  onRemove: () => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const enabled = entry.status !== 'disabled';
+  const dot: DotState = waiting && enabled ? 'active' : entry.status === 'active' ? 'on' : 'off';
+
+  async function act(work: () => Promise<void>) {
+    setBusy(true);
+    await work();
+    setBusy(false);
+  }
+
+  if (asking) {
+    return (
+      <tr className="h-9">
+        <td colSpan={6}>
+          <div
+            role="group"
+            aria-label={`Delete ${entry.label}?`}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              // Escape answers the question here. It must not close the drawer too.
+              event.preventDefault();
+              setAsking(false);
+            }}
+            className="flex items-center gap-2"
+          >
+            <span role="status" className="mr-auto text-ink">
+              {busy ? 'Deleting' : `Delete ${entry.label}?`}
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act(onRemove).then(() => setAsking(false))}
+              className="btn h-6 rounded-md px-2 text-xs"
+            >
+              Confirm
+            </button>
+            <button
+              type="button"
+              autoFocus
+              disabled={busy}
+              onClick={() => setAsking(false)}
+              className="btn h-6 rounded-md px-2 text-xs"
+            >
+              Cancel
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <tr className="h-9">
+      <td className="truncate pr-3" title={`${entry.label}, ${entry.maskedKey}`}>
+        <span className="text-ink">{entry.label}</span> <span className="font-mono">{entry.maskedKey}</span>
+      </td>
+      <td className="truncate pr-3">
+        <span className="flex items-center gap-1">
+          <StatusDot state={dot} />
+          {STATUS_LABELS[entry.status]}
+          {entry.status === 'cooldown' && entry.cooldownUntil !== null && (
+            <span>until {formatClockTime(entry.cooldownUntil)}</span>
+          )}
+        </span>
+      </td>
+      <td className="pr-3 text-right font-mono">{formatNumber(entry.tokensUsedToday)}</td>
+      <td className="truncate pr-3 text-right font-mono" title={result?.error ?? undefined}>
+        {result && describeCheck(result)}
+      </td>
+      <td>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={`Use ${entry.label}`}
+          title={enabled ? 'Switch off' : 'Switch on'}
+          disabled={busy}
+          onClick={() => void act(() => onToggle(!enabled))}
+          className="flex h-7 items-center rounded-lg px-1 disabled:opacity-45"
+        >
+          <span
+            className={`flex h-4 w-7 items-center rounded-full border px-0.5 transition-colors ${
+              enabled ? 'border-dim bg-dim' : 'border-line-strong bg-well hover:border-dim'
+            }`}
+          >
+            <span
+              className={`size-2.5 rounded-full transition-transform ${enabled ? 'translate-x-3 bg-shell' : 'bg-dim'}`}
+            />
+          </span>
+        </button>
+      </td>
+      <td>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setAsking(true)}
+          aria-label={`Delete ${entry.label}`}
+          title="Delete from the vault"
+          className="icon-btn"
+        >
+          <Trash2 size={14} />
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+/** One provider's import box and keys. Mounted per provider, so pasted secrets are gone after a tab change. */
+function ProviderKeys({
+  provider,
   keys,
   check,
   results,
@@ -36,360 +182,202 @@ export function KeyPoolManager({
   onVerify,
   onToggle,
   onRemove,
-}: KeyPoolManagerProps): ReactElement {
-  const [activeProvider, setActiveProvider] = useState<ApiProviderId>(API_PROVIDER_IDS[0]);
-  const [importText, setImportText] = useState('');
+}: KeyPoolManagerProps & { provider: ApiProviderId }) {
+  const [text, setText] = useState('');
   const [accountId, setAccountId] = useState('');
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<ImportKeysResult | null>(null);
+  const [imported, setImported] = useState<ImportKeysResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [toggling, setToggling] = useState<Set<string>>(new Set());
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const [operationError, setOperationError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const keysId = useId();
+  const accountFieldId = useId();
 
-  const tabRefs = {
-    nvidia: useRef<HTMLButtonElement>(null),
-    groq: useRef<HTMLButtonElement>(null),
-    mistral: useRef<HTMLButtonElement>(null),
-    cloudflare: useRef<HTMLButtonElement>(null),
-  };
+  const needsAccount = provider === 'cloudflare';
+  const canImport = !importing && text.trim() !== '' && (!needsAccount || accountId.trim() !== '');
+  const checking = check?.provider === provider ? check : null;
 
-  useEffect(() => {
-    setImportText('');
-    setAccountId('');
-    setImportResult(null);
-    setImportError(null);
-  }, [activeProvider]);
-
-  const providerKeys = keys.filter((key) => key.provider === activeProvider);
-  const lines = importText.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
-  const accountMissing = activeProvider === 'cloudflare' && accountId.trim() === '';
-  const isVerifying = check !== null && check.provider === activeProvider;
-  const checkableKeys = providerKeys.filter((key) => key.status !== 'disabled').length;
-  const canVerify = checkableKeys > 0 && !isVerifying;
-
-  function activeCount(provider: ApiProviderId): number {
-    return keys.filter((key) => key.provider === provider && key.status === 'active').length;
-  }
-
-  function adjacentProvider(provider: ApiProviderId, direction: number): ApiProviderId | undefined {
-    const index = API_PROVIDER_IDS.indexOf(provider);
-    const next = (index + direction + API_PROVIDER_IDS.length) % API_PROVIDER_IDS.length;
-    return API_PROVIDER_IDS.find((_, position) => position === next);
-  }
-
-  function selectProvider(next: ApiProviderId): void {
-    tabRefs[next].current?.focus({ preventScroll: true });
-    setActiveProvider(next);
-  }
-
-  function keyStatusText(status: ApiKeyStatus): string {
-    switch (status) {
-      case 'active':
-        return 'Active';
-      case 'cooldown':
-        return 'Cooldown';
-      case 'exhausted':
-        return 'Quota / 402';
-      case 'invalid':
-        return 'Invalid';
-      case 'disabled':
-        return 'Disabled';
-    }
-  }
-
-  function keyDotState(key: ApiKeyEntry): DotState {
-    if (isVerifying && !results.has(key.id)) return 'active';
-    return key.status === 'active' ? 'on' : 'off';
-  }
-
-  function tabClasses(active: boolean): string {
-    return active
-      ? 'flex items-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-1 text-xs text-ink transition-colors'
-      : 'flex items-center gap-2 rounded-lg border border-transparent px-3 py-1 text-xs text-dim transition-colors hover:bg-hover hover:border-line-strong hover:text-ink';
-  }
-
-  function Tab({ provider, count }: { provider: ApiProviderId; count: number }): ReactElement {
-    const active = activeProvider === provider;
-    return (
-      <button
-        role="tab"
-        aria-selected={active}
-        aria-controls={`key-pool-tabpanel-${provider}`}
-        id={`key-pool-tab-${provider}`}
-        tabIndex={active ? 0 : -1}
-        ref={tabRefs[provider]}
-        onClick={() => selectProvider(provider)}
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-          event.preventDefault();
-          const next = adjacentProvider(provider, event.key === 'ArrowLeft' ? -1 : 1);
-          if (next === undefined) return;
-          selectProvider(next);
-        }}
-        className={tabClasses(active)}
-      >
-        {API_PROVIDER_NAMES[provider]}
-        <span className="pill shrink-0 px-2">{formatNumber(count)}</span>
-      </button>
-    );
-  }
-
-  function importSummary(result: ImportKeysResult): string {
-    const parts: string[] = [];
-    if (result.added > 0) parts.push(`${formatNumber(result.added)} added`);
-    if (result.duplicates > 0) parts.push(`${formatNumber(result.duplicates)} already in the vault`);
-    if (result.rejected > 0) parts.push(`${formatNumber(result.rejected)} not a key`);
-    return parts.join(', ') || 'No keys added';
-  }
-
-  async function handleImport(): Promise<void> {
-    if (lines.length === 0 || accountMissing) return;
+  async function importKeys() {
+    if (!canImport) return;
     setImporting(true);
     setImportError(null);
+    setImported(null);
     try {
-      const result = await onImport({
-        provider: activeProvider,
-        rawKeys: lines,
-        accountId: activeProvider === 'cloudflare' ? accountId.trim() : null,
-      });
-      setImportText('');
-      setAccountId('');
-      setImportResult(result);
-    } catch (error) {
-      setImportError(error instanceof Error ? error.message : 'Unexpected error.');
+      setImported(
+        await onImport({ provider, rawKeys: text.split('\n'), accountId: needsAccount ? accountId.trim() : null }),
+      );
+      setText('');
+    } catch (reason: unknown) {
+      setImportError(formatIpcError(reason));
     } finally {
       setImporting(false);
     }
   }
 
-  async function handleVerify(): Promise<void> {
-    setOperationError(null);
+  async function act(work: Promise<void>) {
+    setError(null);
     try {
-      await onVerify(activeProvider);
-    } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Unexpected error.');
+      await work;
+    } catch (reason: unknown) {
+      setError(formatIpcError(reason));
     }
-  }
-
-  async function handleToggle(key: ApiKeyEntry): Promise<void> {
-    setToggling((previous) => new Set([...previous, key.id]));
-    try {
-      await onToggle(key.id, key.status === 'disabled');
-    } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Unexpected error.');
-    } finally {
-      setToggling((previous) => {
-        const next = new Set(previous);
-        next.delete(key.id);
-        return next;
-      });
-    }
-  }
-
-  async function handleRemove(keyId: string): Promise<void> {
-    setDeleting(null);
-    try {
-      await onRemove(keyId);
-    } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Unexpected error.');
-    }
-  }
-
-  function importSection(): ReactElement {
-    return (
-      <div className="space-y-3">
-        <div className="space-y-1">
-          <label htmlFor="key-pool-import" className="block text-xs font-medium text-dim">
-            API keys
-          </label>
-          <textarea
-            id="key-pool-import"
-            value={importText}
-            onChange={(event) => setImportText(event.target.value)}
-            spellCheck={false}
-            autoComplete="off"
-            rows={4}
-            disabled={importing}
-            placeholder="One key per line"
-            className="w-full rounded-lg border border-line bg-well px-3 py-2 font-mono text-xs text-ink placeholder:text-dim transition-colors hover:border-line-strong"
-          />
-          {activeProvider === 'cloudflare' && (
-            <div className="space-y-1">
-              <label htmlFor="key-pool-account" className="block text-xs font-medium text-dim">
-                Account ID
-              </label>
-              <input
-                id="key-pool-account"
-                type="text"
-                value={accountId}
-                onChange={(event) => setAccountId(event.target.value)}
-                disabled={importing}
-                className="field"
-              />
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          disabled={lines.length === 0 || accountMissing || importing}
-          onClick={handleImport}
-          className="btn btn-primary"
-        >
-          Add to Encrypted Vault
-        </button>
-        {importResult !== null && <p className="text-xs text-dim">{importSummary(importResult)}</p>}
-        {importError !== null && <ErrorNote message={importError} onRetry={handleImport} />}
-      </div>
-    );
-  }
-
-  function verifyRow(): ReactElement {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          disabled={!canVerify}
-          onClick={handleVerify}
-          className="btn"
-        >
-          <RefreshCw size={14} strokeWidth={1.5} />
-          Verify Pool
-        </button>
-        {isVerifying && (
-          <span aria-live="polite" className="text-xs text-dim tabular-nums">
-            {formatNumber(check.done)} of {formatNumber(check.total)} checked
-          </span>
-        )}
-      </div>
-    );
-  }
-
-  function keyRow(key: ApiKeyEntry): ReactElement {
-    const enabled = key.status !== 'disabled';
-    const keyResult = results.has(key.id) ? results.get(key.id) : undefined;
-    const latencyText =
-      keyResult !== undefined
-        ? keyResult.ok
-          ? formatDuration(keyResult.latencyMs)
-          : keyResult.error ?? ''
-        : '';
-
-    if (deleting === key.id) {
-      return (
-        <div className="flex min-w-0 items-baseline justify-between gap-2 py-1">
-          <span className="text-xs text-dim">Delete?</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setDeleting(null)}
-              autoFocus
-              className="rounded-lg border border-line px-2.5 py-1 text-xs text-dim transition-colors hover:bg-hover hover:text-ink"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRemove(key.id)}
-              className="rounded-lg border border-line px-2.5 py-1 text-xs text-dim transition-colors hover:bg-hover hover:text-ink"
-            >
-              Confirm
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="flex min-w-0 items-baseline gap-2 py-1">
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium text-ink truncate" title={key.label}>
-            {key.label}
-          </div>
-        </div>
-        <span
-          className="shrink-0 min-w-0 w-[140px] font-mono text-xs text-ink tabular-nums truncate"
-          title={key.maskedKey}
-        >
-          {key.maskedKey}
-        </span>
-        <div className="shrink-0 flex items-center gap-1.5 text-xs">
-          <StatusDot state={keyDotState(key)} />
-          <span className="text-ink">{keyStatusText(key.status)}</span>
-          {key.status === 'cooldown' && key.cooldownUntil !== null && (
-            <span className="text-dim">ends {formatClockTime(key.cooldownUntil)}</span>
-          )}
-        </div>
-        <span className="shrink-0 w-[56px] text-right font-mono text-xs text-dim tabular-nums">
-          {formatNumber(key.tokensUsedToday)}
-        </span>
-        <span
-          className="shrink-0 min-w-0 w-[80px] font-mono text-xs text-dim tabular-nums truncate"
-          title={latencyText ?? undefined}
-        >
-          {latencyText}
-        </span>
-        <div className="shrink-0 w-[48px] flex items-center justify-center">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label={key.label}
-            disabled={toggling.has(key.id)}
-            onClick={() => handleToggle(key)}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line px-2 text-xs transition-colors hover:bg-hover disabled:opacity-45 disabled:cursor-default"
-          >
-            {enabled ? 'On' : 'Off'}
-          </button>
-        </div>
-        <div className="shrink-0 w-[32px] flex items-center justify-center">
-          <button
-            type="button"
-            onClick={() => setDeleting(key.id)}
-            className="icon-btn"
-          >
-            <X size={14} strokeWidth={1.5} />
-          </button>
-        </div>
-      </div>
-    );
   }
 
   return (
-    <section className="card shadow-specular w-full max-w-[780px] p-4">
-      <div role="tablist" aria-label="Key provider" className="flex gap-2 overflow-x-auto">
-        {API_PROVIDER_IDS.map((provider) => (
-          <Tab key={provider} provider={provider} count={activeCount(provider)} />
-        ))}
-      </div>
-      {API_PROVIDER_IDS.map((provider) => {
-        if (activeProvider !== provider) return null;
-        return (
-          <div
-            key={provider}
-            role="tabpanel"
-            aria-labelledby={`key-pool-tab-${provider}`}
-            id={`key-pool-tabpanel-${provider}`}
-            tabIndex={0}
-            className="mt-4 space-y-4"
-          >
-            {importSection()}
-            {providerKeys.length > 0 && verifyRow()}
-            {operationError !== null && <ErrorNote message={operationError} />}
-            {providerKeys.length === 0 ? (
-              <p className="text-xs text-dim">
-                No {API_PROVIDER_NAMES[provider]} keys yet
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {providerKeys.map((key) => (
-                  <div key={key.id}>{keyRow(key)}</div>
-                ))}
-              </div>
-            )}
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void importKeys();
+        }}
+        className="space-y-3"
+      >
+        <div className="space-y-1.5">
+          <label htmlFor={keysId} className="block text-xs font-medium text-dim">
+            {API_PROVIDER_NAMES[provider]} keys, one per line
+          </label>
+          <textarea
+            id={keysId}
+            value={text}
+            rows={4}
+            readOnly={importing}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => setText(event.target.value)}
+            className="field block h-24 resize-none py-2 font-mono text-xs"
+          />
+        </div>
+        {needsAccount && (
+          <div className="space-y-1.5">
+            <label htmlFor={accountFieldId} className="block text-xs font-medium text-dim">
+              Account ID that these keys belong to
+            </label>
+            <input
+              id={accountFieldId}
+              value={accountId}
+              readOnly={importing}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => setAccountId(event.target.value)}
+              className="field font-mono text-xs"
+            />
           </div>
-        );
-      })}
+        )}
+        {importError && <ErrorNote message={importError} />}
+        <div className="flex items-center justify-between gap-3">
+          <p role="status" className="min-w-0 text-xs text-dim">
+            {imported && describeImport(imported)}
+          </p>
+          <button type="submit" disabled={!canImport} className="btn btn-primary">
+            {importing ? 'Adding' : 'Add to Encrypted Vault'}
+          </button>
+        </div>
+      </form>
+
+      {keys.length === 0 ? (
+        <p className="text-xs text-dim">No {API_PROVIDER_NAMES[provider]} keys yet</p>
+      ) : (
+        <div>
+          <div className="flex h-8 items-center justify-between gap-3">
+            <p aria-live="polite" className="text-xs text-dim">
+              {checking
+                ? `${formatNumber(checking.done)} of ${formatNumber(checking.total)} checked`
+                : 'A check sends one tiny request with each key'}
+            </p>
+            <button
+              type="button"
+              disabled={check !== null || keys.every(({ status }) => status === 'disabled')}
+              onClick={() => void act(onVerify(provider))}
+              className="btn"
+            >
+              <RefreshCw size={14} />
+              Verify Pool
+            </button>
+          </div>
+          {error && <ErrorNote message={error} className="mt-3" />}
+          <table className="mt-3 w-full table-fixed text-left text-xs text-dim">
+            <thead>
+              <tr className="h-7">
+                <th className="font-medium">Key</th>
+                <th className="w-44 font-medium">Status</th>
+                <th className="w-24 pr-3 text-right font-medium">Tokens today</th>
+                <th className="w-20 pr-3 text-right font-medium">Last check</th>
+                <th className="w-9">
+                  <span className="sr-only">In use</span>
+                </th>
+                <th className="w-7">
+                  <span className="sr-only">Delete</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {keys.map((entry) => (
+                <KeyRow
+                  key={entry.id}
+                  entry={entry}
+                  result={results.get(entry.id)}
+                  waiting={checking !== null && !results.has(entry.id)}
+                  onToggle={(enabled) => act(onToggle(entry.id, enabled))}
+                  onRemove={() => act(onRemove(entry.id))}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function KeyPoolManager(props: KeyPoolManagerProps) {
+  const [provider, setProvider] = useState<ApiProviderId>('nvidia');
+  const panelId = useId();
+
+  function handleTabKey(event: KeyboardEvent<HTMLDivElement>) {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const next = API_PROVIDER_IDS.at((API_PROVIDER_IDS.indexOf(provider) + step) % API_PROVIDER_IDS.length);
+    if (!next) return;
+    setProvider(next);
+    document.getElementById(`${panelId}-${next}`)?.focus();
+  }
+
+  return (
+    <section aria-label="API keys" className="card space-y-4 px-4 pt-3 pb-4 shadow-specular">
+      <h3 className="flex h-7 items-center font-medium">API keys</h3>
+      <div role="tablist" aria-label="Provider" onKeyDown={handleTabKey} className="flex gap-1">
+        {API_PROVIDER_IDS.map((id) => {
+          const selected = id === provider;
+          const active = props.keys.filter((key) => key.provider === id && key.status === 'active').length;
+          return (
+            <button
+              key={id}
+              id={`${panelId}-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={panelId}
+              tabIndex={selected ? 0 : -1}
+              title={`${formatNumber(active)} active`}
+              onClick={() => setProvider(id)}
+              className={`flex h-8 items-center gap-2 rounded-lg border px-3 transition-colors ${
+                selected ? 'border-line-strong bg-raised text-ink' : 'border-transparent text-dim hover:bg-hover hover:text-ink'
+              }`}
+            >
+              {API_PROVIDER_NAMES[id]}
+              <span className="pill px-1.5 text-micro leading-4">{formatNumber(active)}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div role="tabpanel" id={panelId} aria-labelledby={`${panelId}-${provider}`} className="space-y-4">
+        <ProviderKeys
+          key={provider}
+          {...props}
+          provider={provider}
+          keys={props.keys.filter((key) => key.provider === provider)}
+        />
+      </div>
     </section>
   );
 }

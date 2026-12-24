@@ -7,6 +7,7 @@ import {
   STAGE_LABELS,
   STAGE_LOCKED,
   type TelemetrySnapshot,
+  type TokenUsageSummary,
   type WindowAction,
   type Workspace,
 } from '@fuse/shared';
@@ -15,6 +16,7 @@ import type { ReactNode } from 'react';
 import { STAGE_DESCRIPTIONS, type StageState, describeEngine, shortGpuName, stageState } from '../lib/format.ts';
 import { IS_MAC } from '../lib/platform.ts';
 import { WindowButtons } from './WindowButtons.tsx';
+import { TokenUsagePill } from './managed-api/TokenUsagePanel.tsx';
 
 function Breadcrumb({
   workspace,
@@ -54,8 +56,9 @@ function Breadcrumb({
             {separator}
           </li>
         )}
+        {/* In a narrow window the title needs this space more. */}
         {mission && (
-          <li className="flex shrink-0 items-center gap-2">
+          <li className="hidden shrink-0 items-center gap-2 @5xl:flex">
             {missionLabel}
             {separator}
           </li>
@@ -197,6 +200,9 @@ interface CanvasHeaderProps {
   hardware: HardwareProfile | null;
   engine: LocalEngineStatus | null;
   hardwareFailed: boolean;
+  /** Null while there is no key and nothing to count. */
+  usage: TokenUsageSummary | null;
+  onOpenUsage: () => void;
   onControlWindow: (action: WindowAction) => void;
 }
 
@@ -211,6 +217,8 @@ export function CanvasHeader({
   hardware,
   engine,
   hardwareFailed,
+  usage,
+  onOpenUsage,
   onControlWindow,
 }: CanvasHeaderProps) {
   return (
@@ -225,6 +233,7 @@ export function CanvasHeader({
         />
         <StagePill mission={mission} inspected={inspectedStage} onInspect={onInspectStage} />
         <div className="flex items-center justify-end gap-3">
+          {usage && <TokenUsagePill usage={usage} onOpen={onOpenUsage} />}
           <TelemetryPill
             telemetry={telemetry}
             hardware={hardware}
