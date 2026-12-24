@@ -6,6 +6,7 @@ out/
 dist/
 release/
 .vite/
+.wrangler/
 *.tsbuildinfo
 
 # Logs and env

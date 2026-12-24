@@ -1,0 +1,25 @@
+# API keys never go in this file. They are the secrets FUSE_KEY_POOL_JSON, FUSE_KEY_POOL_JSON_2, and so on,
+# which scripts/upload-keys-to-cloudflare.mjs uploads.
+name = "fuse-api"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+# Stops the work for a request when the app goes away.
+compatibility_flags = ["enable_request_signal"]
+
+[observability]
+enabled = true
+
+# Counted per Cloudflare location, so these protect the pool but are not exact.
+[[ratelimits]]
+name = "CLIENT_LIMITER"
+namespace_id = "1001"
+[ratelimits.simple]
+limit = 20
+period = 60
+
+[[ratelimits]]
+name = "IP_LIMITER"
+namespace_id = "1002"
+[ratelimits.simple]
+limit = 60
+period = 60
