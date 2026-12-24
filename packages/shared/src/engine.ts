@@ -3,7 +3,7 @@
  * - `mcp`: the user's own command-line agent, such as Claude Code
  * - `opencode`: the OpenCode CLI
  * - `local-brain`: a local model in Ollama
- * - `managed-api`: Fuse's own key pool. Not available yet.
+ * - `managed-api`: cloud models through Fuse's own key pool
  */
 export type BuildEngineType = 'mcp' | 'opencode' | 'local-brain' | 'managed-api';
 

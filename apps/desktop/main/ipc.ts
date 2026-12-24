@@ -11,9 +11,11 @@ import {
   type EngineConfig,
   type FuseAuthInvokeApi,
   type FuseInvokeApi,
+  type FuseManagedInvokeApi,
   type HardwareProfile,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
+  IPC_MANAGED_API_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
   MISSION_MESSAGE_MAX_LENGTH,
@@ -32,6 +34,11 @@ function handleAll<Api extends object>(channels: Record<keyof Api, string>, hand
     const handler = handlers[method] as (...args: unknown[]) => Promise<unknown>;
     ipcMain.handle(channels[method], (_event, ...args: unknown[]) => handler(...args));
   }
+}
+
+/** Stands in until the key vault is connected. */
+async function notReady(): Promise<never> {
+  throw new Error('The key vault is not connected yet.');
 }
 
 export interface Services {
@@ -160,6 +167,14 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
   };
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
+  handleAll<FuseManagedInvokeApi>(IPC_MANAGED_API_CHANNELS, {
+    importKeys: notReady,
+    listKeys: async () => [],
+    removeKey: notReady,
+    toggleKey: notReady,
+    verifyPool: notReady,
+    getUsageSummary: notReady,
+  });
   handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
   return {
     async shutdown() {

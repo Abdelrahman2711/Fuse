@@ -10,6 +10,7 @@ import type {
 } from './execution.ts';
 import type { HardwareProfile } from './hardware.ts';
 import type { LocalEngineStatus } from './local-engine.ts';
+import type { FuseManagedApi, FuseManagedInvokeApi } from './managed-api.ts';
 import type {
   AgentNode,
   MissionEvent,
@@ -29,6 +30,7 @@ export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
  */
 export interface FuseIpcApi {
   auth: FuseAuthApi;
+  managedApi: FuseManagedApi;
 
   /** Runs a fresh scan. Can take a few seconds. */
   scanHardware(): Promise<HardwareProfile>;
@@ -122,7 +124,7 @@ export interface FuseIpcApi {
 }
 
 /** The request/response half of the contract. The main process must implement every one. */
-export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'onTelemetry' | 'onRunEvent'>;
+export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'managedApi' | 'onTelemetry' | 'onRunEvent'>;
 
 export const IPC_INVOKE_CHANNELS = {
   scanHardware: 'hardware:scan',
@@ -164,9 +166,19 @@ export const IPC_AUTH_CHANNELS = {
   removeItem: 'auth:removeItem',
 } as const satisfies Record<keyof FuseAuthInvokeApi, string>;
 
+export const IPC_MANAGED_API_CHANNELS = {
+  importKeys: 'managedApi:importKeys',
+  listKeys: 'managedApi:listKeys',
+  removeKey: 'managedApi:removeKey',
+  toggleKey: 'managedApi:toggleKey',
+  verifyPool: 'managedApi:verifyPool',
+  getUsageSummary: 'managedApi:getUsageSummary',
+} as const satisfies Record<keyof FuseManagedInvokeApi, string>;
+
 export const IPC_AUTH_CALLBACK_CHANNEL = 'auth:onCallback';
 export const IPC_TELEMETRY_CHANNEL = 'telemetry:snapshot';
 export const IPC_RUN_EVENT_CHANNEL = 'runs:onEvent';
+export const IPC_KEY_UPDATE_CHANNEL = 'managedApi:onKeyUpdate';
 
 declare global {
   interface Window {

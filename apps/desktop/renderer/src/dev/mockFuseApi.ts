@@ -2,11 +2,16 @@ import {
   type AgentNode,
   type AgentRun,
   type AgentStreamEvent,
+  type ApiKeyEntry,
+  type ApiProviderId,
   type AuthCallback,
   type FileDiffSummary,
   type FuseAuthApi,
   type FuseIpcApi,
+  type FuseManagedApi,
   type HardwareProfile,
+  type KeyHealthCheckResult,
+  type KeyUpdate,
   LIFECYCLE_STAGES,
   type LocalBuildModel,
   type LocalEngineStatus,
@@ -330,6 +335,118 @@ function createMockAuth(): FuseAuthApi {
   };
 }
 
+const SAMPLE_KEYS: [ApiProviderId, string, ApiKeyEntry['status'], number][] = [
+  ['nvidia', 'nvapi-...a4f2', 'active', 18_240],
+  ['nvidia', 'nvapi-...9c01', 'cooldown', 41_800],
+  ['nvidia', 'nvapi-...77de', 'invalid', 0],
+  ['groq', 'gsk_...Qm8x', 'active', 6_120],
+  ['mistral', '...f0Zk', 'exhausted', 0],
+];
+const SAMPLE_ERRORS: Partial<Record<ApiKeyEntry['status'], number>> = { cooldown: 429, invalid: 401, exhausted: 402 };
+
+/** Keeps a masked sample of each key, and nothing after a reload. */
+function createMockManagedApi(): FuseManagedApi {
+  let keys: ApiKeyEntry[] = SAMPLE_KEYS.map(([provider, maskedKey, status, tokens], index) => ({
+    id: `key-${index + 1}`,
+    provider,
+    label: `Key ${index + 1}`,
+    maskedKey,
+    accountId: null,
+    status,
+    cooldownUntil: status === 'cooldown' ? Date.now() + 60_000 : null,
+    lastErrorCode: SAMPLE_ERRORS[status] ?? null,
+    requestsToday: Math.ceil(tokens / 2400),
+    tokensUsedToday: tokens,
+    lastUsedAt: tokens > 0 ? Date.now() - 240_000 : null,
+  }));
+  let nextKey = keys.length + 1;
+  const listeners = new Set<(update: KeyUpdate) => void>();
+  const copy = () => keys.map((key) => ({ ...key }));
+
+  function change(keyId: string, changes: Partial<ApiKeyEntry>, check: KeyHealthCheckResult | null): ApiKeyEntry {
+    const key = keys.find(({ id }) => id === keyId);
+    if (!key) throw new Error('That key does not exist.');
+    Object.assign(key, changes);
+    for (const listener of listeners) listener({ key: { ...key }, check });
+    return { ...key };
+  }
+
+  return {
+    async importKeys({ provider, rawKeys, accountId }) {
+      await delay(400);
+      const known = new Set(keys.map(({ maskedKey }) => maskedKey));
+      const lines = rawKeys.map((line) => line.trim()).filter(Boolean);
+      const valid = lines.filter((line) => /^\S{8,}$/.test(line));
+      const fresh = [...new Set(valid.map((line) => `...${line.slice(-4)}`))].filter((masked) => !known.has(masked));
+      keys = [
+        ...keys,
+        ...fresh.map((maskedKey): ApiKeyEntry => {
+          const number = nextKey++;
+          return {
+            id: `key-${number}`,
+            provider,
+            label: `Key ${number}`,
+            maskedKey,
+            accountId,
+            status: 'active',
+            cooldownUntil: null,
+            lastErrorCode: null,
+            requestsToday: 0,
+            tokensUsedToday: 0,
+            lastUsedAt: null,
+          };
+        }),
+      ];
+      return { added: fresh.length, duplicates: valid.length - fresh.length, rejected: lines.length - valid.length, keys: copy() };
+    },
+    listKeys: async () => copy(),
+    async removeKey(keyId) {
+      keys = keys.filter(({ id }) => id !== keyId);
+      return copy();
+    },
+    toggleKey: async (keyId, enabled) =>
+      change(keyId, { status: enabled ? 'active' : 'disabled', cooldownUntil: null, lastErrorCode: null }, null),
+    async verifyPool(provider) {
+      const results: KeyHealthCheckResult[] = [];
+      for (const { id, provider: owner, status } of copy()) {
+        if (status === 'disabled' || (provider && owner !== provider)) continue;
+        await delay(350);
+        const httpStatus = SAMPLE_ERRORS[status] ?? 200;
+        const check = {
+          keyId: id,
+          provider: owner,
+          ok: httpStatus === 200,
+          httpStatus,
+          latencyMs: 180 + Math.round(Math.random() * 400),
+          error: httpStatus === 200 ? null : `The provider answered with HTTP ${httpStatus}`,
+        };
+        change(id, {}, check);
+        results.push(check);
+      }
+      return results;
+    },
+    async getUsageSummary() {
+      const total = (provider: ApiProviderId) =>
+        keys.filter((key) => key.provider === provider).reduce((sum, key) => sum + key.tokensUsedToday, 0);
+      const byProvider = { nvidia: total('nvidia'), groq: total('groq'), mistral: total('mistral'), cloudflare: total('cloudflare') };
+      const daily = Object.values(byProvider).reduce((sum, tokens) => sum + tokens, 0);
+      const builder = Math.round(daily * 0.7);
+      return {
+        sessionInputTokens: Math.round(daily * 0.4),
+        sessionOutputTokens: Math.round(daily * 0.1),
+        dailyTotalTokens: daily,
+        byProvider,
+        byRole: { mentor: daily - builder, director: 0, builder, verifier: 0, ship: 0 },
+        remainingBalance: null,
+      };
+    },
+    onKeyUpdate(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
 type NewEvent<E = MissionEvent> = E extends MissionEvent ? Omit<E, 'id' | 'missionId'> : never;
 
 export function createMockFuseApi(): FuseIpcApi {
@@ -565,6 +682,7 @@ export function createMockFuseApi(): FuseIpcApi {
 
   return {
     auth: createMockAuth(),
+    managedApi: createMockManagedApi(),
     async scanHardware() {
       if (scanPromise) return scanPromise;
       scanPromise = (async () => {
@@ -697,7 +815,7 @@ export function createMockFuseApi(): FuseIpcApi {
       const run: AgentRun = {
         id: `run-${startedAt}`,
         missionId,
-        runnerId: engine === 'mcp' ? 'claude' : engine === 'managed-api' ? 'cli' : engine,
+        runnerId: engine === 'mcp' ? 'claude' : engine,
         stage: 'build',
         status: 'running',
         startedAt,

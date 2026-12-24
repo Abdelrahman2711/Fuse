@@ -3,7 +3,7 @@ import type { LifecycleStage } from './mission.ts';
 import type { MissionSpec } from './spec-checkpoints.ts';
 
 /** `cli` is any other command-line agent the user connected. */
-export type AgentRunnerId = 'claude' | 'opencode' | 'cli' | 'antigravity' | 'local-brain';
+export type AgentRunnerId = 'claude' | 'opencode' | 'cli' | 'antigravity' | 'local-brain' | 'managed-api';
 
 export type AgentStreamEventType = 'status' | 'text' | 'tool_use' | 'terminal' | 'diff' | 'error' | 'done';
 

@@ -3,12 +3,16 @@ import {
   type FuseAuthInvokeApi,
   type FuseInvokeApi,
   type FuseIpcApi,
+  type FuseManagedInvokeApi,
   type AgentStreamEvent,
   IPC_AUTH_CALLBACK_CHANNEL,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
+  IPC_KEY_UPDATE_CHANNEL,
+  IPC_MANAGED_API_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   IPC_TELEMETRY_CHANNEL,
+  type KeyUpdate,
   type TelemetrySnapshot,
 } from '@fuse/shared';
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
@@ -22,6 +26,11 @@ const invokeAuth =
   <Method extends keyof FuseAuthInvokeApi>(method: Method) =>
   (...args: Parameters<FuseAuthInvokeApi[Method]>) =>
     ipcRenderer.invoke(IPC_AUTH_CHANNELS[method], ...args);
+
+const invokeManaged =
+  <Method extends keyof FuseManagedInvokeApi>(method: Method) =>
+  (...args: Parameters<FuseManagedInvokeApi[Method]>) =>
+    ipcRenderer.invoke(IPC_MANAGED_API_CHANNELS[method], ...args);
 
 /** Forwards one push channel and returns the unsubscribe function. */
 const subscribe =
@@ -41,6 +50,15 @@ const api: FuseIpcApi = {
     getItem: invokeAuth('getItem'),
     setItem: invokeAuth('setItem'),
     removeItem: invokeAuth('removeItem'),
+  },
+  managedApi: {
+    importKeys: invokeManaged('importKeys'),
+    listKeys: invokeManaged('listKeys'),
+    removeKey: invokeManaged('removeKey'),
+    toggleKey: invokeManaged('toggleKey'),
+    verifyPool: invokeManaged('verifyPool'),
+    getUsageSummary: invokeManaged('getUsageSummary'),
+    onKeyUpdate: subscribe<KeyUpdate>(IPC_KEY_UPDATE_CHANNEL),
   },
   scanHardware: invoke('scanHardware'),
   getLocalEngineStatus: invoke('getLocalEngineStatus'),
