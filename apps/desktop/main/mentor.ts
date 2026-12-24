@@ -48,7 +48,7 @@ export function createMentor({ store, createRunner }: MentorOptions) {
   const turns = new Map<string, Turn>();
 
   /** Lets a linked engine write one answer, in an empty folder and without tools. */
-  function createProvider(config: EngineConfig): MentorProvider {
+  function createProvider(config: EngineConfig, missionId: string): MentorProvider {
     return {
       engine: config.engine,
       async complete(prompt, cancelled) {
@@ -60,7 +60,7 @@ export function createMentor({ store, createRunner }: MentorOptions) {
         let failure = 'The engine gave no answer.';
         try {
           const { status, text } = await runner.run({
-            missionId: '',
+            missionId,
             runId: '',
             prompt,
             cwd,
@@ -131,7 +131,7 @@ export function createMentor({ store, createRunner }: MentorOptions) {
     config: EngineConfig | null,
     signal: AbortSignal,
   ): Promise<void> {
-    const engine = createMentorEngine(config && createProvider(config));
+    const engine = createMentorEngine(config && createProvider(config, mission.id));
     const result = await engine.takeTurn({ spec, messages, userText: text, signal });
     if (signal.aborted) throw new Error('The message was cancelled.');
     store.saveMentorTurn(
@@ -196,9 +196,9 @@ export function createMentor({ store, createRunner }: MentorOptions) {
       } else {
         const known = readEngineConfig(config);
         if (known.engine === 'mcp' && !isClaudeCommand(known.command)) {
-          throw new Error('Fuse can only link Claude Code, OpenCode, or Local Brain to a conversation.');
+          throw new Error('Fuse can only link Claude Code, OpenCode, Local Brain, or Fuse Managed API to a conversation.');
         }
-        await requireInstalled(known);
+        await requireInstalled(known, store);
         store.grantEngine(missionId, 'mentor', known, TALK_ONLY);
       }
       return getSession(missionId);

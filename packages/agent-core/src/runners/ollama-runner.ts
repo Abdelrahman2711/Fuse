@@ -2,7 +2,8 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import type { AgentStreamEvent, LowMemoryWarning } from '@fuse/shared';
 import { findExecutable } from '../cli.ts';
 import { availableMemory } from '../local-brain/memory.ts';
-import { describeProject, parseFiles, writeFiles } from './file-writer.ts';
+import { applyAnswer, describeProject } from './file-writer.ts';
+import { createTextBuffer } from './text-buffer.ts';
 import type { AgentRunner, RunRequest, RunResult } from './types.ts';
 
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
@@ -14,7 +15,6 @@ const PROMPT_CHARS_PER_CONTEXT_TOKEN = 1.5;
 const KV_CACHE_BYTES_PER_TOKEN = 32_768;
 // Cautious default when Ollama does not report a model's weight size (covers ~4B quantized weights).
 const UNKNOWN_MODEL_SIZE_BYTES = 4 * GIB;
-const TEXT_FLUSH_MS = 80;
 const PROBE_TIMEOUT_MS = 1500;
 // The first start after a boot can take 20 seconds on a busy PC.
 const START_TIMEOUT_MS = 60_000;
@@ -147,8 +147,6 @@ export function createOllamaRunner(
     async run(request: RunRequest): Promise<RunResult> {
       let terminated = false;
       let fullText = '';
-      let pendingText = '';
-      let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
       const emitEvent = (type: AgentStreamEvent['type'], content: string, filePath?: string) => {
         if (terminated) return;
@@ -164,62 +162,30 @@ export function createOllamaRunner(
         request.emit(filePath === undefined ? event : { ...event, filePath });
       };
 
-      const clearFlushTimer = () => {
-        if (flushTimer !== null) {
-          clearTimeout(flushTimer);
-          flushTimer = null;
-        }
-      };
-
-      const flushPendingText = () => {
-        clearFlushTimer();
-        if (!pendingText) return;
-        const chunk = pendingText;
-        pendingText = '';
-        emitEvent('text', chunk);
-      };
+      const pieces = createTextBuffer((text) => emitEvent('text', text));
 
       const queueText = (piece: string) => {
-        if (!piece) return;
         fullText += piece;
-        pendingText += piece;
-        if (flushTimer === null) {
-          flushTimer = setTimeout(flushPendingText, TEXT_FLUSH_MS);
-        }
+        pieces.add(piece);
       };
 
       const finishCancelled = (): RunResult => {
-        clearFlushTimer();
-        pendingText = '';
+        pieces.clear();
         emitEvent('done', 'Stopped');
         return { status: 'cancelled', text: '' };
       };
 
       const finishError = (message: string): RunResult => {
-        clearFlushTimer();
-        pendingText = '';
+        pieces.clear();
         emitEvent('error', message);
         return { status: 'failed', text: '' };
       };
 
       const finishSuccess = async (): Promise<RunResult> => {
-        flushPendingText();
+        pieces.flush();
         if (request.access === 'edit') {
-          const { files, cutOff } = parseFiles(fullText);
-          if (files.length === 0) {
-            return finishError(
-              cutOff > 0
-                ? `${model.modelId} ran out of room before its first file was complete. Ask for a smaller step`
-                : `${model.modelId} answered without a file, so nothing changed. Name the file to create or change`,
-            );
-          }
-          try {
-            await writeFiles(request.cwd, files);
-          } catch (error) {
-            return finishError(error instanceof Error ? error.message : String(error));
-          }
-          for (const { path } of files) emitEvent('tool_use', 'Write', path);
-          if (cutOff > 0) emitEvent('status', 'The last file was cut off, so it was not written');
+          const problem = await applyAnswer(request.cwd, fullText, model.modelId, emitEvent);
+          if (problem !== null) return finishError(problem);
         }
         emitEvent('done', '');
         return { status: 'succeeded', text: fullText };
@@ -368,7 +334,7 @@ export function createOllamaRunner(
           'Lost connection to Ollama while streaming. Check that Ollama is running and try again',
         );
       } finally {
-        clearFlushTimer();
+        pieces.clear();
         request.signal.removeEventListener('abort', onAbort);
         reader.releaseLock();
       }

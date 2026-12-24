@@ -120,6 +120,39 @@ const SCHEMA_V3 = `
   PRAGMA user_version = 3;
 `;
 
+/** The key pool of the managed API, and the tokens it used. A deleted mission leaves its tokens on record. */
+const SCHEMA_V4 = `
+  CREATE TABLE managed_api_keys (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    label TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    encrypted_key BLOB NOT NULL,
+    masked_key TEXT NOT NULL,
+    account_id TEXT,
+    status TEXT NOT NULL,
+    cooldown_until INTEGER,
+    last_error_code INTEGER,
+    requests_today INTEGER NOT NULL DEFAULT 0,
+    tokens_used_today INTEGER NOT NULL DEFAULT 0,
+    last_used_at INTEGER,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE token_usage_ledger (
+    id INTEGER PRIMARY KEY,
+    mission_id TEXT REFERENCES missions (id) ON DELETE SET NULL,
+    role TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX token_usage_by_time ON token_usage_ledger (created_at);
+  CREATE INDEX token_usage_by_mission ON token_usage_ledger (mission_id);
+  PRAGMA user_version = 4;
+`;
+
 const RUN_COLUMNS = `id, mission_id AS missionId, runner_id AS runnerId, stage, status,
   started_at AS startedAt, ended_at AS endedAt`;
 
@@ -170,12 +203,13 @@ export function openStore(path: string) {
 
   transaction(() => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (typeof version !== 'number' || version > 3) {
+    if (typeof version !== 'number' || version > 4) {
       throw new Error('This Fuse database was created by a newer version of Fuse.');
     }
     if (version < 1) db.exec(SCHEMA_V1);
     if (version < 2) db.exec(SCHEMA_V2);
     if (version < 3) db.exec(SCHEMA_V3);
+    if (version < 4) db.exec(SCHEMA_V4);
   });
 
   function getMission(id: string): MissionSession {
@@ -254,6 +288,8 @@ export function openStore(path: string) {
   }
 
   return {
+    /** For the key vault, which keeps its own tables in this file. */
+    db,
     close: () => db.close(),
     getMission,
 
@@ -589,6 +625,15 @@ export function openStore(path: string) {
          ON CONFLICT (mission_id) DO UPDATE
          SET verified_at = excluded.verified_at, tree = excluded.tree, results = excluded.results`,
       ).run(missionId, verifiedAt, tree, JSON.stringify(results));
+    },
+
+    /** True when the managed API has a key that can be used now. */
+    hasActiveKey(): boolean {
+      return (
+        db
+          .prepare("SELECT 1 FROM managed_api_keys WHERE status = 'active' OR (status = 'cooldown' AND cooldown_until <= ?)")
+          .get(Date.now()) !== undefined
+      );
     },
 
     saveHardwareScan(profile: HardwareProfile): void {

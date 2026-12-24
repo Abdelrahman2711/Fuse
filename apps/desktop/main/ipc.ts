@@ -15,17 +15,20 @@ import {
   type HardwareProfile,
   IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
+  IPC_KEY_UPDATE_CHANNEL,
   IPC_MANAGED_API_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
   MISSION_MESSAGE_MAX_LENGTH,
 } from '@fuse/shared';
-import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
+import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions, safeStorage } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
 import { createEngineRunner } from './engines.ts';
 import { createExecution } from './execution.ts';
+import { createManagedApi } from './managed-api.ts';
+import { createManagedApiStore } from './managed-api-store.ts';
 import { createMentor } from './mentor.ts';
-import { createAuthHandlers } from './sign-in.ts';
+import { createAuthHandlers, systemCipher } from './sign-in.ts';
 import { requireText } from './text.ts';
 
 /** Registers one handler per method. The two maps have the same keys, which the compiler checks. */
@@ -36,9 +39,11 @@ function handleAll<Api extends object>(channels: Record<keyof Api, string>, hand
   }
 }
 
-/** Stands in until the key vault is connected. */
-async function notReady(): Promise<never> {
-  throw new Error('The key vault is not connected yet.');
+/** On Linux without a keyring, Electron "encrypts" with a password that is the same everywhere. That is no vault. */
+const hasKeyring = () => process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text';
+
+function sendToPage(channel: string, payload: object): void {
+  for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
 }
 
 export interface Services {
@@ -71,14 +76,16 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
 
   const engineStatus = async () => getLocalEngineStatus(await (scan ?? rescan()));
 
-  const createRunner = (config: EngineConfig) => createEngineRunner(config, engineStatus);
+  const managedApi = createManagedApi(createManagedApiStore(store.db, hasKeyring() ? systemCipher() : null), (update) =>
+    sendToPage(IPC_KEY_UPDATE_CHANNEL, update),
+  );
+  const createRunner = (config: EngineConfig) => createEngineRunner(config, engineStatus, managedApi.provider);
   const mentor = createMentor({ store, createRunner });
   const execution = createExecution({
     store,
     createRunner,
-    send(event) {
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(IPC_RUN_EVENT_CHANNEL, event);
-    },
+    planOrder: managedApi.planOrder,
+    send: (event) => sendToPage(IPC_RUN_EVENT_CHANNEL, event),
   });
 
   /** Reading the branch runs git in the folder, so it waits until the user has approved an engine there. */
@@ -167,14 +174,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
   };
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
-  handleAll<FuseManagedInvokeApi>(IPC_MANAGED_API_CHANNELS, {
-    importKeys: notReady,
-    listKeys: async () => [],
-    removeKey: notReady,
-    toggleKey: notReady,
-    verifyPool: notReady,
-    getUsageSummary: notReady,
-  });
+  handleAll<FuseManagedInvokeApi>(IPC_MANAGED_API_CHANNELS, managedApi.handlers);
   handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
   return {
     async shutdown() {

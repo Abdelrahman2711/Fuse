@@ -13,8 +13,9 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const VERIFY_POOL_CONCURRENCY = 5;
+/** Enough for every model to accept the request, and still next to nothing. */
+const CHECK_OUTPUT_TOKENS = 16;
 const RATE_LIMIT_BACKOFF_MS = [30_000, 60_000, 120_000] as const;
-const MODEL_ERROR_STATUSES = new Set([400, 404, 410, 413, 422]);
 const KEY_RETRY_STATUSES = new Set([401, 402, 403, 429]);
 const HTTP_DATE_PREFIX = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+/i;
 
@@ -36,6 +37,8 @@ export interface ManagedApiKeyPool {
   reportSuccess(keyId: string, tokens: number): void;
   /** `httpStatus` is null when no answer came. `retryAfterMs` is null when the provider sent none. */
   reportFailure(keyId: string, httpStatus: number | null, retryAfterMs: number | null): void;
+  /** The provider refused the key itself, whatever the status. Only a key check can tell that from a 403. */
+  refuse(keyId: string, httpStatus: number): void;
   /** Epoch milliseconds when the first resting key comes back, or null when none rests. */
   nextAvailableAt(): number | null;
 }
@@ -89,8 +92,6 @@ export interface ManagedApiProvider {
     onResult?: (result: KeyHealthCheckResult) => void,
   ): Promise<KeyHealthCheckResult[]>;
 }
-
-const poolInvalidators = new WeakMap<ManagedApiKeyPool, (keyId: string, httpStatus: number) => void>();
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -155,18 +156,7 @@ export function createManagedApiKeyPool(
   const findRaw = (keyId: string): ApiKeyEntry | undefined =>
     store.list().find((entry) => entry.id === keyId);
 
-  const markInvalid = (keyId: string, httpStatus: number): void => {
-    const raw = findRaw(keyId);
-    if (!raw) return;
-    const next: ApiKeyEntry = { ...raw, lastErrorCode: httpStatus };
-    if (next.status !== 'disabled') {
-      next.status = 'invalid';
-      next.cooldownUntil = null;
-    }
-    store.save(next);
-  };
-
-  const pool: ManagedApiKeyPool = {
+  return {
     list(): ApiKeyEntry[] {
       const nowMs = now();
       return store.list().map((entry) => normalizeEntry(entry, nowMs));
@@ -244,6 +234,17 @@ export function createManagedApiKeyPool(
       store.save(next);
     },
 
+    refuse(keyId: string, httpStatus: number): void {
+      const raw = findRaw(keyId);
+      if (!raw) return;
+      const next: ApiKeyEntry = { ...raw, lastErrorCode: httpStatus };
+      if (raw.status !== 'disabled') {
+        next.status = 'invalid';
+        next.cooldownUntil = null;
+      }
+      store.save(next);
+    },
+
     nextAvailableAt(): number | null {
       const nowMs = now();
       let earliest: number | null = null;
@@ -258,9 +259,6 @@ export function createManagedApiKeyPool(
       return earliest;
     },
   };
-
-  poolInvalidators.set(pool, markInvalid);
-  return pool;
 }
 
 function parseRetryAfter(header: string | null, nowMs: number): number | null {
@@ -356,7 +354,6 @@ interface AttemptTimer {
   signal: AbortSignal;
   didTimeout(): boolean;
   reset(): void;
-  clear(): void;
   dispose(): void;
 }
 
@@ -402,7 +399,6 @@ function createAttemptTimer(parent: AbortSignal | null, timeoutMs: number): Atte
     signal: controller.signal,
     didTimeout: () => timedOut,
     reset,
-    clear,
     dispose,
   };
 }
@@ -445,15 +441,6 @@ export function createManagedApiProvider(options: ManagedApiProviderOptions): Ma
       createdAt: now(),
     });
     return { inputTokens, outputTokens };
-  };
-
-  const markKeyInvalidOnCheck = (keyId: string, httpStatus: number): void => {
-    const invalidate = poolInvalidators.get(options.pool);
-    if (invalidate) {
-      invalidate(keyId, httpStatus);
-      return;
-    }
-    options.pool.reportFailure(keyId, 401, null);
   };
 
   const complete = async (request: CompletionRequest): Promise<CompletionResult> => {
@@ -520,7 +507,8 @@ export function createManagedApiProvider(options: ManagedApiProviderOptions): Ma
               messages: request.messages,
               max_tokens: request.maxOutputTokens,
               stream: true,
-              stream_options: { include_usage: true },
+              // Mistral refuses a field it does not know, and sends the usage without being asked.
+              ...(route.provider === 'mistral' ? {} : { stream_options: { include_usage: true } }),
             }),
             redirect: 'error',
             signal: timer.signal,
@@ -557,9 +545,6 @@ export function createManagedApiProvider(options: ManagedApiProviderOptions): Ma
           }
           if (KEY_RETRY_STATUSES.has(status)) {
             continue;
-          }
-          if (MODEL_ERROR_STATUSES.has(status) || status >= 500) {
-            break;
           }
           break;
         }
@@ -882,7 +867,7 @@ export function createManagedApiProvider(options: ManagedApiProviderOptions): Ma
         body: JSON.stringify({
           model,
           messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: 1,
+          max_tokens: CHECK_OUTPUT_TOKENS,
           stream: false,
         }),
         redirect: 'error',
@@ -948,17 +933,8 @@ export function createManagedApiProvider(options: ManagedApiProviderOptions): Ma
       status === 429 ? parseRetryAfter(response.headers.get('retry-after'), now()) : null;
     await cancelBody(response);
 
-    if (status === 429) {
-      options.pool.reportFailure(entry.id, 429, retryAfterMs);
-    } else if (status === 402) {
-      options.pool.reportFailure(entry.id, 402, null);
-    } else if (status === 401) {
-      options.pool.reportFailure(entry.id, 401, null);
-    } else if (status === 403) {
-      markKeyInvalidOnCheck(entry.id, 403);
-    } else {
-      options.pool.reportFailure(entry.id, status, null);
-    }
+    if (status === 403) options.pool.refuse(entry.id, status);
+    else options.pool.reportFailure(entry.id, status, retryAfterMs);
 
     return {
       keyId: entry.id,

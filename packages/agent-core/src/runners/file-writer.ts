@@ -1,10 +1,17 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import type { AgentStreamEventType } from '@fuse/shared';
 import { listProjectFiles } from '../git.ts';
 
 const LISTED_FILES_MAX = 400;
 /** Larger files are listed by name only. */
 const SHOWN_FILE_MAX_CHARS = 24_000;
+
+/** Files that usually hold passwords or keys. A model hears their names, but never what is in them. */
+const SECRET_FILE =
+  /^(?:\.env(?:\.(?!example$|sample$|template$).+)?|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.json)?|service-account.*\.json|.+\.(?:pem|key|p12|pfx|jks|keystore))$/i;
+const isSecretFile = (path: string): boolean => SECRET_FILE.test(path.split(/[\\/]/).at(-1) ?? '');
 
 const ANSWER_FORMAT = `You cannot open files or run commands. Fuse writes the files for you.
 Answer with every file you create or change, each one complete from its first line to its last, in exactly this form:
@@ -24,6 +31,7 @@ export interface WrittenFile {
 /**
  * What a model without tools needs in order to change a project: the form of the answer, the names of the files,
  * and the content of those that fit in `maxChars`. Files that the prompt names come first, then short ones.
+ * Files that usually hold secrets are listed without their content.
  */
 export async function describeProject(directory: string, prompt: string, maxChars: number): Promise<string> {
   const names = await listProjectFiles(directory, LISTED_FILES_MAX);
@@ -31,7 +39,7 @@ export async function describeProject(directory: string, prompt: string, maxChar
     names.map(async (name) => ({
       name,
       named: prompt.includes(name.split('/').at(-1) ?? name),
-      content: await readFile(resolve(directory, name), 'utf8').catch(() => null),
+      content: isSecretFile(name) ? null : await readFile(resolve(directory, name), 'utf8').catch(() => null),
     })),
   );
   let left = maxChars;
@@ -93,9 +101,37 @@ async function requireInside(directory: string, path: string): Promise<string> {
 /** Writes all files or, when one path is refused, none. */
 export async function writeFiles(directory: string, files: WrittenFile[]): Promise<void> {
   const targets = await Promise.all(files.map(({ path }) => requireInside(directory, path)));
+  for (const [index, { path }] of files.entries()) {
+    if (isSecretFile(path) && existsSync(targets[index] ?? '')) {
+      throw new Error(`Fuse did not write ${path}, because the model cannot see what is in it. Change that file yourself.`);
+    }
+  }
   for (const [index, { content }] of files.entries()) {
     const target = targets[index] ?? '';
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, content);
   }
+}
+
+/** Writes the files of an answer and reports each one. Returns a readable reason when nothing was written. */
+export async function applyAnswer(
+  directory: string,
+  answer: string,
+  modelId: string,
+  say: (type: AgentStreamEventType, content: string, filePath?: string) => void,
+): Promise<string | null> {
+  const { files, cutOff } = parseFiles(answer);
+  if (files.length === 0) {
+    return cutOff > 0
+      ? `${modelId} ran out of room before its first file was complete. Ask for a smaller step`
+      : `${modelId} answered without a file, so nothing changed. Name the file to create or change`;
+  }
+  try {
+    await writeFiles(directory, files);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  for (const { path } of files) say('tool_use', 'Write', path);
+  if (cutOff > 0) say('status', 'The last file was cut off, so it was not written');
+  return null;
 }

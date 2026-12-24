@@ -2,14 +2,17 @@ import {
   type AgentRunner,
   createClaudeRunner,
   createCommandRunner,
+  createManagedRunner,
   createOllamaRunner,
   createOpenCodeRunner,
   findExecutable,
   isClaudeCommand,
   locateCommand,
+  type ManagedApiProvider,
   startOllama,
 } from '@fuse/agent-core';
 import type { BuildEngine, EngineConfig, EnginePermissions, LocalEngineStatus } from '@fuse/shared';
+import type { Store } from './db/index.ts';
 import { requireText } from './text.ts';
 
 const COMMAND_MAX_LENGTH = 500;
@@ -28,14 +31,17 @@ export function readEngineConfig(config: EngineConfig): EngineConfig {
     case 'local-brain':
       return { engine: 'local-brain', modelId: requireText(config.modelId, 'The model', MODEL_ID_MAX_LENGTH) };
     case 'managed-api':
-      throw new Error('Fuse Managed API is not available yet.');
+      return { engine: 'managed-api' };
     default:
       throw new Error('That engine does not exist.');
   }
 }
 
-/** Looks for the engine on PATH and starts nothing. Rejects with a readable Error when it is not there. */
-export async function requireInstalled(config: EngineConfig): Promise<void> {
+/** Looks for the engine on PATH, or for a key, and starts nothing. Rejects with a readable Error without one. */
+export async function requireInstalled(config: EngineConfig, store: Pick<Store, 'hasActiveKey'>): Promise<void> {
+  if (config.engine === 'managed-api' && !store.hasActiveKey()) {
+    throw new Error('Fuse Managed API has no active key. Add one in Settings.');
+  }
   if (config.engine === 'mcp') await locateCommand(config.command);
   if (config.engine === 'opencode' && !(await findExecutable('opencode'))) {
     throw new Error('OpenCode is not on PATH. Install it, then check again.');
@@ -59,6 +65,7 @@ export function requireBuildEngine(engine: BuildEngine | null): BuildEngine {
 export async function createEngineRunner(
   config: EngineConfig,
   localStatus: () => Promise<LocalEngineStatus>,
+  managedApi: Pick<ManagedApiProvider, 'complete'>,
 ): Promise<AgentRunner> {
   switch (config.engine) {
     case 'mcp':
@@ -68,7 +75,7 @@ export async function createEngineRunner(
     case 'local-brain':
       return createLocalRunner(config.modelId, localStatus);
     case 'managed-api':
-      throw new Error('Fuse Managed API is not available yet.');
+      return createManagedRunner(managedApi);
   }
 }
 

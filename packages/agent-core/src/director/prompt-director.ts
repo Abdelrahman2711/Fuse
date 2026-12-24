@@ -27,6 +27,8 @@ export interface DirectorInput {
   engine: BuildEngineType;
   /** Checks that failed after the last build. */
   failedChecks: VerifyResult[];
+  /** The steps a model planned for this order, or null when the engine plans for itself. */
+  plan: string | null;
 }
 
 const MAX_FILES = 200;
@@ -171,11 +173,11 @@ function describeConstraints(spec: MissionSpec, overrides: string[]): string {
 
 /** Turns the user's order into the complete prompt for a build engine. The same input always gives the same prompt. */
 export function directOrder(input: DirectorInput): DirectorDispatch {
-  const { order, spec, markdown, workspace, engine, failedChecks } = input;
+  const { order, spec, markdown, workspace, engine, failedChecks, plan } = input;
   const { summary, scope } = readOrder(input);
   const overrides = findOverrides(input);
-  // The local model only answers with files, so it can run nothing.
-  const canRun = engine !== 'local-brain';
+  // These models only answer with files, so they can run nothing.
+  const canRun = engine !== 'local-brain' && engine !== 'managed-api';
   const rules = [
     'Make the smallest change that fully does the job.',
     "Follow the project's own conventions, structure, and dependencies.",
@@ -192,6 +194,7 @@ export function directOrder(input: DirectorInput): DirectorDispatch {
   const enginePrompt = [
     `# Build order for “${spec.title.replace(/\s+/g, ' ')}”\n\nYou are the engineer who builds this product. The founder locked the spec below, and this order is your task.`,
     section('Scope of this order', scope),
+    section('Plan', plan !== null && `Follow these steps. Where one goes against the scope or the locked spec, the spec wins.\n\n${tagged('plan', plan)}`),
     section('Constraints from the spec', describeConstraints(spec, overrides)),
     section('The locked spec', tagged('mission_spec', markdown)),
     section('Workspace', describeWorkspace(workspace)),
@@ -205,4 +208,13 @@ export function directOrder(input: DirectorInput): DirectorDispatch {
   const note =
     overrides.length > 0 && `The spec cut ${overrides.join(', ')} from version one, and your order brings it in for this run.`;
   return { order, summary: [summary, note].filter(Boolean).join(' '), enginePrompt, engine };
+}
+
+/** The prompt for the model that plans an order, before an engine without tools of its own builds it. */
+export function askForPlan(input: Omit<DirectorInput, 'plan'>): string {
+  return [
+    'You are the Director of this product. An engineer will get the build order below. Write the plan for it.',
+    'Answer with 3 to 8 numbered steps and nothing else. Each step names the files to create or change, what changes there, and how to see that it works. Stay inside the scope, and use only what the spec and the list of files support. Write no code.',
+    tagged('build_order', directOrder({ ...input, plan: null }).enginePrompt),
+  ].join('\n\n');
 }

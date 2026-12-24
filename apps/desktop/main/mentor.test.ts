@@ -107,7 +107,7 @@ test('what cannot be limited to talking cannot be linked', async (t) => {
   const { store, mentor, start } = setup(t);
   const { id } = (await start()).mission;
   await assert.rejects(mentor.setEngine({ missionId: id, config: { engine: 'mcp', command: 'node agent.mjs' } }), /can only link/);
-  await assert.rejects(mentor.setEngine({ missionId: id, config: { engine: 'managed-api' } }), /not available yet/);
+  await assert.rejects(mentor.setEngine({ missionId: id, config: { engine: 'managed-api' } }), /no active key/);
   assert.equal(store.getEngine(id, 'mentor'), null);
 });
 

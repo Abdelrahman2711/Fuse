@@ -16,6 +16,8 @@ import {
 import { openStore } from './db/index.ts';
 import { TALK_ONLY } from './engines.ts';
 import { createExecution } from './execution.ts';
+import type { PlanRequest } from './managed-api.ts';
+import { createManagedApiStore } from './managed-api-store.ts';
 import { addMission, ALL_ALLOWED, lockSpecOf } from './testing.ts';
 
 type Script = (request: RunRequest, say: (type: AgentStreamEventType, content: string) => void) => Promise<RunResult>;
@@ -46,8 +48,10 @@ function setup(t: TestContext, { git: useGit = true, scripts = { test: 'node che
   const waiting: (() => void)[] = [];
   /** Every engine Fuse asked for. It must stay empty until the user has approved one. */
   const started: string[] = [];
+  let planner: (request: PlanRequest) => Promise<string> = () => assert.fail('Only the managed API needs a plan.');
   const execution = createExecution({
     store,
+    planOrder: (request) => planner(request),
     send(event) {
       sent.push(event);
       if (event.type === 'done' || event.type === 'error') waiting.shift()?.();
@@ -100,7 +104,8 @@ function setup(t: TestContext, { git: useGit = true, scripts = { test: 'node che
       return { status: 'succeeded', text: 'Built' };
     });
   const use = (next: Script) => (script = next);
-  return { dir, git, store, id: mission.id, execution, sent, prompts, started, order, run, grant, approve, build, use, untilStopped };
+  const planWith = (next: typeof planner) => (planner = next);
+  return { dir, git, store, id: mission.id, execution, sent, prompts, started, order, run, grant, approve, build, use, untilStopped, planWith };
 }
 
 test('nothing runs and no project is read before the spec is locked and the user approves an engine', async (t) => {
@@ -125,7 +130,7 @@ test('nothing runs and no project is read before the spec is locked and the user
     await assert.rejects(grant({ ...ALL_ALLOWED, [missing]: false }), /all three permissions/);
   }
   const refused = (config: EngineConfig) => execution.grantEngine({ missionId: id, config, permissions: ALL_ALLOWED });
-  await assert.rejects(refused({ engine: 'managed-api' }), /not available yet/);
+  await assert.rejects(refused({ engine: 'managed-api' }), /no active key/);
   await assert.rejects(refused({ engine: 'mcp', command: 'surely-not-installed-anywhere' }), /not on PATH/);
   assert.equal(store.getEngine(id, 'build'), null);
 
@@ -136,6 +141,42 @@ test('nothing runs and no project is read before the spec is locked and the user
   assert.deepEqual({ ...buildEngine?.grant, grantedAt: 0 }, { missionId: id, engine: 'mcp', ...ALL_ALLOWED, grantedAt: 0 });
   assert.equal(store.isWorkspaceApproved(dir), true);
   nothingHappened();
+});
+
+test('the managed API opens with its first key, and the Director plans its orders', async (t) => {
+  const { store, id, execution, prompts, run, order, build, planWith } = setup(t);
+  lockSpecOf(store, id);
+  const approve = () => execution.grantEngine({ missionId: id, config: { engine: 'managed-api' }, permissions: ALL_ALLOWED });
+  await assert.rejects(approve(), /no active key/);
+  const cipher = { encrypt: (text: string) => Buffer.from(text), decrypt: (data: Buffer) => data.toString() };
+  const vault = createManagedApiStore(store.db, cipher);
+  vault.importKeys({ provider: 'groq', rawKeys: [`gsk_${'x'.repeat(40)}`], accountId: null });
+  assert.equal((await approve()).stage, 'build');
+
+  let asked = '';
+  planWith(async ({ missionId, prompt }) => {
+    asked = `${missionId} ${prompt}`;
+    return '1. Add done.txt';
+  });
+  await build();
+  assert.ok(asked.startsWith(id) && asked.includes('Build it'));
+  assert.match(prompts[0] ?? '', /## Plan\n[\s\S]*1\. Add done\.txt/);
+
+  planWith(() => Promise.reject(new Error('No model answers.')));
+  await run('Go on', async () => ({ status: 'succeeded', text: '' }));
+  assert.doesNotMatch(prompts[1] ?? 'none', /## Plan/, 'an order without a plan still goes out');
+
+  const planning = new Promise<void>((resolve) =>
+    planWith(({ signal }) => {
+      resolve();
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    }),
+  );
+  const sending = assert.rejects(order('Once more'), /cancelled/);
+  await planning;
+  assert.deepEqual(await execution.deleteMission(id), [], 'a plan in progress does not keep a mission alive');
+  await sending;
+  assert.equal(prompts.length, 2);
 });
 
 test('an approval of one mission does not cover another', async (t) => {

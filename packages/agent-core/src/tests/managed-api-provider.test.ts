@@ -410,6 +410,11 @@ test('walks the full NVIDIA, Groq, Mistral, Cloudflare chain and handles 410 and
   assert.equal(requests[0]?.url, `${PROVIDER_ENDPOINTS.nvidia}/chat/completions`);
   assert.equal(requests[1]?.url, `${PROVIDER_ENDPOINTS.groq}/chat/completions`);
   assert.equal(requests[2]?.url, `${PROVIDER_ENDPOINTS.mistral}/chat/completions`);
+  // Mistral answers a field outside its schema with HTTP 422.
+  assert.deepEqual(
+    requests.map((request) => 'stream_options' in request.body),
+    [true, true, false, true],
+  );
   assert.equal(
     requests[3]?.url,
     'https://api.cloudflare.com/client/v4/accounts/cf-acct-99/ai/v1/chat/completions',
@@ -793,7 +798,7 @@ test('verifyKey checks with ship model, updates statuses honestly, and rejects o
   assert.equal(okRes.latencyMs, 25);
   assert.equal(store.get('nv-ok')?.status, 'active');
   assert.equal(requests[0]?.body.stream, false);
-  assert.equal(requests[0]?.body.max_tokens, 1);
+  assert.equal(requests[0]?.body.max_tokens, 16);
   assert.equal(requests[0]?.body.model, DEFAULT_ROLE_ROUTING.ship.primary.model);
   assert.equal(usages[0]?.role, 'ship');
   assert.equal(usages[0]?.missionId, null);

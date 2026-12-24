@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import {
   type AgentRunner,
+  askForPlan,
   createWorktree,
   describeWorktree,
   directOrder,
@@ -34,9 +35,11 @@ import {
 } from '@fuse/shared';
 import type { Store } from './db/index.ts';
 import { readEngineConfig, requireBuildEngine, requireInstalled } from './engines.ts';
+import type { PlanRequest } from './managed-api.ts';
 import { requireText } from './text.ts';
 
 const PROJECT_FILES_MAX = 400;
+const PLAN_TIMEOUT_MS = 90_000;
 
 interface ExecutionOptions {
   store: Store;
@@ -44,6 +47,8 @@ interface ExecutionOptions {
   send(event: AgentStreamEvent): void;
   /** Rejects with a readable Error when the engine cannot run now. */
   createRunner(config: EngineConfig): Promise<AgentRunner>;
+  /** Writes the Director's plan with the managed API. */
+  planOrder(request: PlanRequest): Promise<string>;
 }
 
 interface ActiveRun {
@@ -58,11 +63,11 @@ interface ActiveRun {
  * Runs agents, checks, and git for missions, and keeps the stage gates. Knows nothing about Electron.
  * Nothing here starts a program or reads a project before the user has approved the mission's build engine.
  */
-export function createExecution({ store, send, createRunner }: ExecutionOptions) {
+export function createExecution({ store, send, createRunner, planOrder }: ExecutionOptions) {
   const activeRuns = new Map<string, ActiveRun>();
   /** What each mission is busy with. Two things at once could edit or delete the same files. */
   const busy = new Map<string, string>();
-  /** Running checks, by mission. */
+  /** Running checks and plans, by mission. */
   const checks = new Map<string, AbortController>();
   /** Checks and git work in progress, by mission. They must end before Fuse quits. */
   const pending = new Map<string, Promise<unknown>>();
@@ -179,6 +184,24 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     };
   }
 
+  /** The Director's plan, or null when no model could write one. The order then goes out without it. */
+  async function plan(missionId: string, prompt: string): Promise<string | null> {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(PLAN_TIMEOUT_MS)]);
+    const planning = planOrder({ missionId, prompt, signal });
+    checks.set(missionId, controller);
+    pending.set(missionId, planning);
+    try {
+      return (await planning).trim() || null;
+    } catch {
+      if (controller.signal.aborted) throw new Error('The order was cancelled.');
+      return null;
+    } finally {
+      checks.delete(missionId);
+      pending.delete(missionId);
+    }
+  }
+
   /** Turns an order into a prompt for the approved engine, and starts it. */
   async function sendOrder({ missionId, order }: SendDirectorOrderInput): Promise<DirectorDispatchResult> {
     const text = requireText(order, 'The order', MISSION_MESSAGE_MAX_LENGTH);
@@ -203,13 +226,16 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
         listProjectFiles(cwd, PROJECT_FILES_MAX),
         record ? getDiff(record) : [],
       ]);
-      const dispatch = directOrder({
+      const input = {
         order: text,
         ...saved,
         workspace: { files, branch: record?.branchName ?? null, changedFiles: changes.map(({ path }) => path) },
         engine: config.engine,
         failedChecks: (store.getVerification(missionId)?.results ?? []).filter(({ passed }) => !passed),
-      });
+      };
+      // The other engines have tools and plan for themselves.
+      const steps = config.engine === 'managed-api' ? await plan(missionId, askForPlan(input)) : null;
+      const dispatch = directOrder({ ...input, plan: steps });
 
       const run = store.startRun(missionId, runner.id, dispatch);
       const controller = new AbortController();
@@ -269,7 +295,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
         throw new Error('A build needs all three permissions.');
       }
       return exclusively(missionId, 'the engine is connected', async () => {
-        await requireInstalled(known);
+        await requireInstalled(known, store);
         store.grantEngine(missionId, 'build', known, allowed);
         return store.getMission(missionId);
       });
