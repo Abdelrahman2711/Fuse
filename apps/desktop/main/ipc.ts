@@ -10,6 +10,11 @@ import {
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
 
+/** Milestone 2 channels, until their handlers land. */
+const notReady = async (): Promise<never> => {
+  throw new Error('This is not available yet.');
+};
+
 function requireText(value: unknown, label: string, maxLength: number): string {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) throw new Error(`${label} cannot be empty.`);
@@ -74,6 +79,16 @@ export function registerIpcHandlers(store: Store): void {
         missionId,
         text: requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH),
       }),
+    startLocalBrain: notReady,
+    stopLocalBrain: notReady,
+    getMissionExecution: notReady,
+    startRun: notReady,
+    cancelRun: notReady,
+    createWorktree: notReady,
+    getDiff: notReady,
+    commitAndMerge: notReady,
+    discardWorktree: notReady,
+    runVerify: notReady,
     listAgents: async () => listAgents(await engineStatus()),
     controlWindow: async (action) => {
       const window = BrowserWindow.getAllWindows()[0];

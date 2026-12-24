@@ -464,6 +464,39 @@ export function createMockFuseApi(): FuseIpcApi {
       ];
     },
 
+    async startLocalBrain() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async stopLocalBrain() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async getMissionExecution() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async startRun() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async cancelRun() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async createWorktree() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async getDiff() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async commitAndMerge() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async discardWorktree() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    async runVerify() {
+      throw new Error('This is not available in the sample data yet.');
+    },
+    onRunEvent() {
+      return () => {};
+    },
     async controlWindow() {
       // A browser tab has no window buttons to forward to.
     },

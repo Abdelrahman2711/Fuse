@@ -56,6 +56,8 @@ export type MissionEvent = MissionEventBase &
     | { kind: 'created' }
     | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
     | { kind: 'message'; text: string }
+    | { kind: 'merged'; branchName: string; baseBranch: string }
+    | { kind: 'discarded'; branchName: string }
   );
 
 export const MISSION_TITLE_MAX_LENGTH = 200;

@@ -5,8 +5,8 @@ import { splitNote } from '../lib/code.ts';
 import {
   AGENT_STATUS_LABELS,
   MISSION_STATUS_LABELS,
-  STAGE_LABELS,
   agentLabel,
+  eventLabel,
   formatEventTimestamp,
 } from '../lib/format.ts';
 import { CodeCard } from './CodeCard.tsx';
@@ -46,13 +46,7 @@ function TimelineItem({ event }: { event: MissionEvent }) {
   return (
     <li className={isNote ? 'space-y-2' : undefined}>
       <div className="flex items-baseline justify-between gap-6 text-dim">
-        <p>
-          {event.kind === 'message'
-            ? 'You'
-            : event.kind === 'created'
-              ? 'Mission created'
-              : `Moved from ${STAGE_LABELS[event.from]} to ${STAGE_LABELS[event.to]}`}
-        </p>
+        <p>{eventLabel(event)}</p>
         <time
           dateTime={new Date(event.createdAt).toISOString()}
           title={new Date(event.createdAt).toLocaleString()}

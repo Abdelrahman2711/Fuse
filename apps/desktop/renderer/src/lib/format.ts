@@ -4,6 +4,7 @@ import type {
   LifecycleStage,
   LocalEngineStatus,
   LocalRuntimeId,
+  MissionEvent,
   MissionSession,
   MissionStatus,
 } from '@fuse/shared';
@@ -167,4 +168,19 @@ export function missionLabel(mission: MissionSession, missions: MissionSession[]
       other.workspacePath === mission.workspacePath && other.createdAt < mission.createdAt,
   );
   return `Mission ${String(earlier.length + 1).padStart(2, '0')}`;
+}
+
+export function eventLabel(event: MissionEvent): string {
+  switch (event.kind) {
+    case 'created':
+      return 'Mission created';
+    case 'stage-changed':
+      return `Moved from ${STAGE_LABELS[event.from]} to ${STAGE_LABELS[event.to]}`;
+    case 'message':
+      return 'You';
+    case 'merged':
+      return `Merged ${event.branchName} into ${event.baseBranch}`;
+    case 'discarded':
+      return `Discarded ${event.branchName}`;
+  }
 }
