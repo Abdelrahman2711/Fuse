@@ -5,6 +5,7 @@ import { app, BrowserWindow, dialog } from 'electron';
 import { openStore } from './db/index.ts';
 import type { Execution } from './execution.ts';
 import { registerIpcHandlers } from './ipc.ts';
+import { receiveCallback, registerProtocol } from './sign-in.ts';
 import iconIco from '../resources/icon.ico?asset';
 import iconPng from '../resources/icon.png?asset';
 
@@ -54,7 +55,16 @@ function createWindow(): void {
   }
 }
 
+function showWindow(): void {
+  const window = BrowserWindow.getAllWindows()[0];
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+}
+
 function start(): void {
+  registerProtocol();
+  // On Windows and Linux the browser starts Fuse with the address as an argument.
+  receiveCallback(process.argv);
   app
     .whenReady()
     .then(() => {
@@ -74,10 +84,16 @@ function start(): void {
 if (app.requestSingleInstanceLock()) start();
 else app.exit();
 
-app.on('second-instance', () => {
-  const window = BrowserWindow.getAllWindows()[0];
-  if (window?.isMinimized()) window.restore();
-  window?.focus();
+app.on('second-instance', (_event, argv) => {
+  receiveCallback(argv);
+  showWindow();
+});
+
+// macOS sends the address to the app that already runs.
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  receiveCallback([url]);
+  showWindow();
 });
 
 app.on('window-all-closed', () => {

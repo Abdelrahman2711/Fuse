@@ -1,34 +1,112 @@
-import type {
-  AgentNode,
-  HardwareProfile,
-  LocalEngineStatus,
-  MissionSession,
-  TelemetrySnapshot,
-  Workspace,
+import {
+  type AgentNode,
+  type CreateMissionInput,
+  type HardwareProfile,
+  type LifecycleStage,
+  type LocalEngineStatus,
+  type MissionSession,
+  STAGE_LABELS,
+  type TelemetrySnapshot,
+  type WindowAction,
+  type Workspace,
 } from '@fuse/shared';
 import { LucideProvider } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CanvasHeader } from './components/CanvasHeader.tsx';
-import { CenterCanvas } from './components/CenterCanvas.tsx';
+import { CenterCanvas, COLUMN } from './components/CenterCanvas.tsx';
 import { CommandDock } from './components/CommandDock.tsx';
 import { ErrorNote } from './components/ErrorNote.tsx';
 import { HardwareDrawer } from './components/HardwareDrawer.tsx';
+import { Intake } from './components/Intake.tsx';
 import { LeftRail, type SystemStatus } from './components/LeftRail.tsx';
-import { NewMissionDialog } from './components/NewMissionDialog.tsx';
+import { SignIn } from './components/SignIn.tsx';
 import { StageGate } from './components/execution/StageGate.tsx';
-import { formatIpcError, missionLabel } from './lib/format.ts';
+import { formatIpcError, missionLabel, stageState } from './lib/format.ts';
 import {
   type FuseClient,
   type MockHardwarePreset,
   loadFuseClient,
 } from './lib/fuseClient.ts';
 import { listRunners, runnerBlocker } from './lib/runners.ts';
+import { type Account, useAuth } from './lib/useAuth.ts';
 import { useMission } from './lib/useMission.ts';
 
+const loading = (
+  <p role="status" className="app-drag-region flex h-full items-center justify-center text-dim">
+    Loading
+  </p>
+);
+
+/** Connects to the main process, and lets no one past sign-in without an account. */
 export function App() {
   const [client, setClient] = useState<FuseClient | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [mockPreset, setMockPreset] = useState<MockHardwarePreset>('intel-iris-xe');
+  const { state: auth, signIn, cancelSignIn, signOut } = useAuth(client?.api.auth ?? null);
+
+  // Load real window.fuse or DEV-only dynamic mock.
+  useEffect(() => {
+    let active = true;
+    loadFuseClient()
+      .then((loaded) => {
+        if (active) setClient(loaded);
+      })
+      .catch((reason: unknown) => {
+        if (active) setBootError(formatIpcError(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function renderScreen() {
+    if (bootError) {
+      return (
+        <div className="flex h-full items-center justify-center p-6">
+          <div className="card w-full max-w-md p-4">
+            <ErrorNote message={`Fuse could not start: ${bootError}`} />
+          </div>
+        </div>
+      );
+    }
+    if (!client || auth.status === 'loading') return loading;
+    const controlWindow = (action: WindowAction) => void client.api.controlWindow(action);
+    if (auth.status === 'signed-out') {
+      return (
+        <SignIn
+          state={auth}
+          onSignIn={(provider) => void signIn(provider)}
+          onCancel={cancelSignIn}
+          onControlWindow={controlWindow}
+        />
+      );
+    }
+    return (
+      <CommandCenter
+        client={client}
+        account={auth.account}
+        onSignOut={() => void signOut()}
+        onControlWindow={controlWindow}
+      />
+    );
+  }
+
+  return (
+    <LucideProvider size={16} strokeWidth={1.5} className="shrink-0">
+      {renderScreen()}
+    </LucideProvider>
+  );
+}
+
+interface CommandCenterProps {
+  client: FuseClient;
+  account: Account;
+  onSignOut: () => void;
+  onControlWindow: (action: WindowAction) => void;
+}
+
+/** Everything after sign-in: the intake of a new mission, and the two-pane workspace. */
+function CommandCenter({ client, account, onSignOut, onControlWindow }: CommandCenterProps) {
+  const [mockPreset, setMockPreset] = useState<MockHardwarePreset>(client.getMockPreset?.() ?? 'intel-iris-xe');
 
   // Independent panel states so one failed call never blanks the command center.
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -60,33 +138,15 @@ export function App() {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [chosenRunnerId, setChosenRunnerId] = useState<string | null>(null);
 
-  // New Mission dialog state.
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [dialogInitialTitle, setDialogInitialTitle] = useState('');
+  /** Null until the first look at the missions, which decides whether Fuse opens with the intake. */
+  const [intakeOpen, setIntakeOpen] = useState<boolean | null>(null);
+  /** The idea in progress. The command dock and the intake share it. */
   const [startDraft, setStartDraft] = useState('');
+  /** A finished stage that is open for reading. */
+  const [inspected, setInspected] = useState<{ missionId: string; stage: LifecycleStage } | null>(null);
 
   const drawerRef = useRef<HTMLElement | null>(null);
   const engineSectionRef = useRef<HTMLElement | null>(null);
-
-  // Load real window.fuse or DEV-only dynamic mock.
-  useEffect(() => {
-    let active = true;
-    loadFuseClient()
-      .then((loaded) => {
-        if (!active) return;
-        setClient(loaded);
-        if (loaded.getMockPreset) {
-          setMockPreset(loaded.getMockPreset());
-        }
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        setBootError(formatIpcError(reason));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const loadWorkspaces = useCallback(async (activeClient: FuseClient) => {
     setWorkspacesLoading(true);
@@ -107,8 +167,10 @@ export function App() {
     try {
       const list = await activeClient.api.listMissions();
       setMissions(list);
+      setIntakeOpen((open) => open ?? list.length === 0);
     } catch (reason: unknown) {
       setMissionsError(formatIpcError(reason));
+      setIntakeOpen((open) => open ?? false);
     } finally {
       setMissionsLoading(false);
     }
@@ -162,7 +224,6 @@ export function App() {
   /** The list and the squad follow the mission that is open. A failed refresh keeps what is shown. */
   const handleMissionChange = useCallback(
     (updated: MissionSession | null) => {
-      if (!client) return;
       if (updated) {
         setMissions((prev) => prev.map((known) => (known.id === updated.id ? updated : known)));
         return;
@@ -173,14 +234,13 @@ export function App() {
     [client],
   );
   const { view, loadError, reload, activity, actionError, live, actions } = useMission(
-    client?.api ?? null,
+    client.api,
     selectedMissionId,
     handleMissionChange,
   );
 
   // Initial data hydration + telemetry subscription with guaranteed cleanup.
   useEffect(() => {
-    if (!client) return;
     const unsubscribe = client.api.onTelemetry((snapshot) => {
       setTelemetry(snapshot);
     });
@@ -198,7 +258,6 @@ export function App() {
 
   // The branch changes in a terminal or an editor, so read it again when the user comes back.
   useEffect(() => {
-    if (!client) return;
     const refreshBranches = () => {
       client.api.listWorkspaces().then(
         (list) =>
@@ -218,7 +277,6 @@ export function App() {
   }, [client]);
 
   const handleAddWorkspace = useCallback(async (): Promise<Workspace | null> => {
-    if (!client) return null;
     setAddingWorkspace(true);
     setWorkspacesError(null);
     try {
@@ -253,27 +311,22 @@ export function App() {
     );
   }, [handleAddWorkspace, handleOpenWorkspace]);
 
-  const handleCreateMission = useCallback(
-    async (input: { title: string; workspacePath: string }) => {
-      if (!client) return;
-      const created = await client.api.createMission(input);
-      setMissions((prev) => [created, ...prev]);
-      setSelectedMissionId(created.id);
-      // The text from the start screen is now this mission. Keep it if another action opened the dialog.
-      setStartDraft((draft) => (draft.trim() === dialogInitialTitle ? '' : draft));
-    },
-    [client, dialogInitialTitle],
-  );
+  async function handleLaunch(input: CreateMissionInput): Promise<void> {
+    const created = await client.api.createMission(input);
+    setMissions((prev) => [created, ...prev]);
+    setSelectedMissionId(created.id);
+    setStartDraft('');
+    setIntakeOpen(false);
+  }
 
   const handleRescanHardware = useCallback(() => {
-    if (!client || hardwareScanning) return;
+    if (hardwareScanning) return;
     void runHardwareScan(client, true);
   }, [client, hardwareScanning, runHardwareScan]);
 
   const handleChangeMockPreset = useCallback(
     (preset: MockHardwarePreset) => {
-      if (!client?.setMockPreset) return;
-      client.setMockPreset(preset);
+      client.setMockPreset?.(preset);
       setMockPreset(preset);
       void runHardwareScan(client, true);
     },
@@ -281,14 +334,12 @@ export function App() {
   );
 
   const handleRefreshEngine = useCallback(() => {
-    if (!client) return;
     void loadEngineStatus(client);
     void loadAgents(client);
   }, [client, loadAgents, loadEngineStatus]);
 
   const handleSwitchEngine = useCallback(
     async (on: boolean) => {
-      if (!client) return;
       setEngineSwitching(true);
       setEngineSwitchError(null);
       try {
@@ -311,30 +362,13 @@ export function App() {
     engineSectionRef.current?.focus({ preventScroll: true });
   }, []);
 
-  const handleOpenNewMission = useCallback((prefillTitle = '') => {
-    setDialogInitialTitle(prefillTitle);
-    setDialogOpen(true);
-  }, []);
-
-  if (bootError) {
-    return (
-      <LucideProvider size={16} strokeWidth={1.5} className="shrink-0">
-        <div className="flex h-full items-center justify-center p-6">
-          <div className="card w-full max-w-md p-4">
-            <ErrorNote message={`Fuse could not start: ${bootError}`} />
-          </div>
-        </div>
-      </LucideProvider>
-    );
+  /** `prefix` starts the idea, unless the user has already written one. */
+  function handleOpenIntake(prefix = ''): void {
+    if (prefix) setStartDraft((draft) => (draft.trim() === '' || draft.endsWith(': ') ? prefix : draft));
+    setIntakeOpen(true);
   }
 
-  if (!client) {
-    return (
-      <p role="status" className="flex h-full items-center justify-center text-dim">
-        Loading
-      </p>
-    );
-  }
+  if (intakeOpen === null) return loading;
 
   const selectedMission = missions.find((m) => m.id === selectedMissionId) ?? null;
   // An open mission decides the workspace. Otherwise it is the one picked, or the last one used.
@@ -345,11 +379,40 @@ export function App() {
     ? missions.filter((m) => m.workspacePath === activeWorkspace.path)
     : missions;
 
+  async function handleDeleteMission(id: string): Promise<void> {
+    const index = visibleMissions.findIndex((mission) => mission.id === id);
+    const next = visibleMissions[index + 1] ?? visibleMissions[index - 1] ?? null;
+    setMissions(await client.api.deleteMission(id));
+    if (id === selectedMissionId) {
+      // With no mission left here, the start screen of the same workspace follows.
+      if (activeWorkspace) setSelectedWorkspacePath(activeWorkspace.path);
+      setSelectedMissionId(next?.id ?? null);
+    }
+    void loadAgents(client);
+  }
+
+  async function handleDeleteWorkspace(path: string): Promise<void> {
+    const index = workspaces.findIndex((workspace) => workspace.path === path);
+    const next = workspaces[index + 1] ?? workspaces[index - 1] ?? null;
+    setWorkspaces(await client.api.deleteWorkspace(path));
+    setMissions((prev) => prev.filter(({ workspacePath }) => workspacePath !== path));
+    if (path === activeWorkspace?.path) handleOpenWorkspace(next?.path ?? '');
+    void loadAgents(client);
+  }
+
   const stage = selectedMission?.stage ?? 'plan';
+  const runs = view?.execution.runs ?? null;
+  const inspectedStage =
+    selectedMission &&
+    inspected?.missionId === selectedMission.id &&
+    stageState(inspected.stage, selectedMission, runs ?? []) === 'done'
+      ? inspected.stage
+      : null;
   const runners = listRunners(agents);
   const readyRunners = runners.filter((runner) => runnerBlocker(runner, stage) === null);
   const runner = readyRunners.find(({ id }) => id === chosenRunnerId) ?? readyRunners[0] ?? null;
   const planners = runners.filter((candidate) => runnerBlocker(candidate, 'plan') === null);
+  const planner = planners.find(({ id }) => id === chosenRunnerId) ?? planners[0] ?? null;
   // The first look at the agents takes a few seconds. Until then, do not say that none is ready.
   const findingAgents = agentsLoading && agents.length === 0;
   const activeRun = view?.execution.runs.find((run) => run.status === 'running') ?? null;
@@ -372,7 +435,7 @@ export function App() {
     if (!takesRuns) return 'Saves a note';
     if (runner === null) return `${findingAgents ? 'Looking for agents' : 'No agent is ready'}. Saves a note`;
     if (stage === 'build') return worksInFolder ? 'Edits this folder' : 'Edits the worktree';
-    return `Asks for a ${stage}`;
+    return `Asks for a ${STAGE_LABELS[stage].toLowerCase()}`;
   }
 
   const hasPanelError = Boolean(
@@ -385,8 +448,26 @@ export function App() {
       : 'ready';
 
   return (
-    <LucideProvider size={16} strokeWidth={1.5} className="shrink-0">
-      <div className="grid h-full grid-cols-[248px_minmax(0,1fr)]">
+    <>
+      {intakeOpen && (
+        <Intake
+          api={client.api}
+          idea={startDraft}
+          onChangeIdea={setStartDraft}
+          workspaces={workspaces}
+          initialWorkspacePath={activeWorkspace?.path ?? null}
+          onAddWorkspace={handleAddWorkspace}
+          runners={runners}
+          runner={planner}
+          findingAgents={findingAgents}
+          onChooseRunner={setChosenRunnerId}
+          onLeave={() => setIntakeOpen(false)}
+          onLaunch={handleLaunch}
+          onControlWindow={onControlWindow}
+        />
+      )}
+      {/* Hidden and not removed, so drafts and running agents stay as they are behind the intake. */}
+      <div hidden={intakeOpen} className="grid h-full grid-cols-[248px_minmax(0,1fr)]">
         <LeftRail
           systemStatus={systemStatus}
           workspaces={workspaces}
@@ -396,13 +477,15 @@ export function App() {
           addingWorkspace={addingWorkspace}
           onOpenWorkspace={handleOpenWorkspace}
           onAddWorkspace={handleAddWorkspaceQuiet}
+          onDeleteWorkspace={handleDeleteWorkspace}
           onRetryWorkspaces={() => void loadWorkspaces(client)}
           missions={visibleMissions}
           missionsLoading={missionsLoading}
           missionsError={missionsError}
           selectedMissionId={selectedMissionId}
           onSelectMission={setSelectedMissionId}
-          onOpenNewMission={() => handleOpenNewMission('')}
+          onDeleteMission={handleDeleteMission}
+          onOpenNewMission={() => handleOpenIntake()}
           onRetryMissions={() => void loadMissions(client)}
           agents={agents}
           agentsLoading={agentsLoading}
@@ -411,6 +494,8 @@ export function App() {
           engine={engine}
           engineError={engineError}
           onShowEngine={handleShowEngine}
+          account={account}
+          onSignOut={onSignOut}
         />
 
         <div className="my-2 mr-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-specular">
@@ -421,18 +506,21 @@ export function App() {
             onOpenWorkspace={() => {
               if (activeWorkspace) handleOpenWorkspace(activeWorkspace.path);
             }}
-            execution={view?.execution ?? null}
-            busy={activity !== null}
-            onChangeStage={(next) => void actions.move(next)}
+            runs={runs}
+            inspectedStage={inspectedStage}
+            onInspectStage={(next) =>
+              setInspected(selectedMission && next && { missionId: selectedMission.id, stage: next })
+            }
             telemetry={telemetry}
             hardware={hardware}
             engine={engine}
             hardwareFailed={Boolean(hardwareError || engineError)}
-            onControlWindow={(action) => void client.api.controlWindow(action)}
+            onControlWindow={onControlWindow}
           />
 
           <CenterCanvas
             mission={selectedMission}
+            inspectedStage={inspectedStage}
             branch={branch}
             agents={agents}
             view={view}
@@ -442,41 +530,56 @@ export function App() {
             activity={activity}
             addingWorkspace={addingWorkspace}
             onAddWorkspace={handleAddWorkspaceQuiet}
-            onStartMission={handleOpenNewMission}
+            onStartMission={handleOpenIntake}
           />
 
-          {selectedMission && view && !findingAgents && (
-            <StageGate
-              key={selectedMission.id}
-              mission={selectedMission}
-              view={view}
-              activity={activity}
-              error={actionError}
-              worksInFolder={worksInFolder}
-              planner={planners.find(({ id }) => id === chosenRunnerId) ?? planners[0] ?? null}
-              builder={runners.find((candidate) => runnerBlocker(candidate, 'build') === null) ?? null}
-              actions={actions}
-            />
+          {selectedMission && inspectedStage && (
+            <div className="shrink-0 px-6 pb-6">
+              <section aria-label="Finished stage" className={`card flex items-center gap-2 p-2 pl-4 ${COLUMN}`}>
+                <p role="status" className="mr-auto text-dim">
+                  {STAGE_LABELS[inspectedStage]} is done. You can read it here, not change it
+                </p>
+                <button type="button" onClick={() => setInspected(null)} className="btn">
+                  Back to {STAGE_LABELS[stage]}
+                </button>
+              </section>
+            </div>
           )}
+          {/* Hidden and not removed, so a commit message or a note in progress is still there afterwards. */}
+          <div hidden={inspectedStage !== null} className="contents">
+            {selectedMission && view && !findingAgents && (
+              <StageGate
+                key={selectedMission.id}
+                mission={selectedMission}
+                view={view}
+                activity={activity}
+                error={actionError}
+                worksInFolder={worksInFolder}
+                planner={planner}
+                builder={runners.find((candidate) => runnerBlocker(candidate, 'build') === null) ?? null}
+                actions={actions}
+              />
+            )}
 
-          <CommandDock
-            mission={selectedMission}
-            runners={runners}
-            runner={selectedMission === null || takesRuns ? runner : null}
-            onChooseRunner={setChosenRunnerId}
-            branch={branch}
-            hint={describeSend()}
-            startDraft={startDraft}
-            onChangeStartDraft={setStartDraft}
-            onStartMission={handleOpenNewMission}
-            onSend={(text) => (takesRuns && runner ? actions.run(runner.id, text) : actions.note(text))}
-            busy={activity !== null}
-            running={activeRun !== null}
-            stopping={activity === 'stopping'}
-            onStop={() => {
-              if (activeRun) void actions.stop(activeRun.id);
-            }}
-          />
+            <CommandDock
+              mission={selectedMission}
+              runners={runners}
+              runner={selectedMission === null || takesRuns ? runner : null}
+              onChooseRunner={setChosenRunnerId}
+              branch={branch}
+              hint={describeSend()}
+              startDraft={startDraft}
+              onChangeStartDraft={setStartDraft}
+              onStartMission={() => handleOpenIntake()}
+              onSend={(text) => (takesRuns && runner ? actions.run(runner.id, text) : actions.note(text))}
+              busy={activity !== null}
+              running={activeRun !== null}
+              stopping={activity === 'stopping'}
+              onStop={() => {
+                if (activeRun) void actions.stop(activeRun.id);
+              }}
+            />
+          </div>
         </div>
 
         <HardwareDrawer
@@ -509,18 +612,7 @@ export function App() {
             ) : null
           }
         />
-
-        <NewMissionDialog
-          open={dialogOpen}
-          initialTitle={dialogInitialTitle}
-          initialWorkspacePath={activeWorkspace?.path ?? ''}
-          workspaces={workspaces}
-          addingWorkspace={addingWorkspace}
-          onClose={() => setDialogOpen(false)}
-          onAddWorkspace={handleAddWorkspace}
-          onCreate={handleCreateMission}
-        />
       </div>
-    </LucideProvider>
+    </>
   );
 }

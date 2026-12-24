@@ -1,18 +1,19 @@
 import {
+  type AgentRun,
   type HardwareProfile,
   LIFECYCLE_STAGES,
   type LifecycleStage,
   type LocalEngineStatus,
-  type MissionExecution,
   type MissionSession,
+  STAGE_LABELS,
+  STAGE_LOCKED,
   type TelemetrySnapshot,
   type WindowAction,
   type Workspace,
-  stageBlocker,
 } from '@fuse/shared';
 import { TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { STAGE_DESCRIPTIONS, STAGE_LABELS, describeEngine, shortGpuName } from '../lib/format.ts';
+import { STAGE_DESCRIPTIONS, type StageState, describeEngine, shortGpuName, stageState } from '../lib/format.ts';
 import { IS_MAC } from '../lib/platform.ts';
 import { WindowButtons } from './WindowButtons.tsx';
 
@@ -68,50 +69,57 @@ function Breadcrumb({
   );
 }
 
+const STAGE_STYLES: Record<StageState, string> = {
+  current: 'bg-cobalt text-white',
+  done: 'hover:text-ink active:bg-hover',
+  skipped: 'cursor-not-allowed text-mute',
+  locked: 'cursor-not-allowed text-mute opacity-70',
+};
+
+/** Shows where the mission is. A finished stage opens for reading. No click here ever moves the mission. */
 function StagePill({
   mission,
-  execution,
-  busy,
-  onChange,
+  runs,
+  inspected,
+  onInspect,
 }: {
   mission: MissionSession | null;
-  execution: MissionExecution | null;
-  busy: boolean;
-  onChange: (stage: LifecycleStage) => void;
+  runs: AgentRun[] | null;
+  /** The finished stage that is open for reading, or null. */
+  inspected: LifecycleStage | null;
+  onInspect: (stage: LifecycleStage | null) => void;
 }) {
-  const current = mission ? LIFECYCLE_STAGES.indexOf(mission.stage) : -1;
-
-  function blockerOf(stage: LifecycleStage): string | null {
-    if (mission === null) return 'Open a mission to set its stage';
-    if (mission.stage === stage) return null;
-    if (execution === null || busy) return 'Wait until the mission is ready';
-    return stageBlocker(stage, mission.status, execution);
+  function describe(stage: LifecycleStage, state: StageState): string {
+    if (mission === null) return 'Open a mission first';
+    if (state === 'locked') return STAGE_LOCKED;
+    if (state === 'skipped') return 'Skipped in this mission';
+    return state === 'done' ? `View ${STAGE_LABELS[stage]}, read-only` : STAGE_DESCRIPTIONS[stage];
   }
 
   return (
     <nav aria-label="Mission lifecycle stage">
       <ol className="pill p-1">
-        {LIFECYCLE_STAGES.map((stage, index) => (
-          <li key={stage} className="flex">
-            <button
-              type="button"
-              disabled={blockerOf(stage) !== null}
-              aria-current={index === current ? 'step' : undefined}
-              title={blockerOf(stage) ?? STAGE_DESCRIPTIONS[stage]}
-              onClick={() => {
-                if (index !== current) onChange(stage);
-              }}
-              className={`h-6.5 rounded-full px-3 font-medium transition-colors ${
-                index === current
-                  ? 'bg-cobalt text-white'
-                  : 'enabled:hover:text-ink enabled:active:bg-hover disabled:text-mute'
-              }`}
-            >
-              {STAGE_LABELS[stage]}
-              {index < current && <span className="sr-only"> (done)</span>}
-            </button>
-          </li>
-        ))}
+        {LIFECYCLE_STAGES.map((stage) => {
+          const state = mission ? stageState(stage, mission, runs ?? []) : 'locked';
+          return (
+            <li key={stage} className="flex">
+              <button
+                type="button"
+                disabled={state === 'locked' || state === 'skipped'}
+                aria-current={state === 'current' ? 'step' : undefined}
+                aria-pressed={state === 'done' ? inspected === stage : undefined}
+                title={describe(stage, state)}
+                onClick={() => onInspect(state === 'done' ? stage : null)}
+                className={`h-6.5 rounded-full px-3 font-medium transition-colors ${STAGE_STYLES[state]} ${
+                  inspected === stage ? 'bg-hover text-ink' : ''
+                }`}
+              >
+                {STAGE_LABELS[stage]}
+                {state === 'done' && <span className="sr-only"> (done)</span>}
+              </button>
+            </li>
+          );
+        })}
       </ol>
     </nav>
   );
@@ -187,11 +195,11 @@ interface CanvasHeaderProps {
   mission: MissionSession | null;
   missionLabel: string | null;
   onOpenWorkspace: () => void;
-  /** Null while it loads. */
-  execution: MissionExecution | null;
-  /** True while an action on the mission is not finished. */
-  busy: boolean;
-  onChangeStage: (stage: LifecycleStage) => void;
+  /** The mission's runs, or null while they load. */
+  runs: AgentRun[] | null;
+  inspectedStage: LifecycleStage | null;
+  /** Null goes back to the current stage. */
+  onInspectStage: (stage: LifecycleStage | null) => void;
   telemetry: TelemetrySnapshot | null;
   hardware: HardwareProfile | null;
   engine: LocalEngineStatus | null;
@@ -204,9 +212,9 @@ export function CanvasHeader({
   mission,
   missionLabel,
   onOpenWorkspace,
-  execution,
-  busy,
-  onChangeStage,
+  runs,
+  inspectedStage,
+  onInspectStage,
   telemetry,
   hardware,
   engine,
@@ -223,7 +231,7 @@ export function CanvasHeader({
           missionLabel={missionLabel}
           onOpenWorkspace={onOpenWorkspace}
         />
-        <StagePill mission={mission} execution={execution} busy={busy} onChange={onChangeStage} />
+        <StagePill mission={mission} runs={runs} inspected={inspectedStage} onInspect={onInspectStage} />
         <div className="flex items-center justify-end gap-3">
           <TelemetryPill
             telemetry={telemetry}

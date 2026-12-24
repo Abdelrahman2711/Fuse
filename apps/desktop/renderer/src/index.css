@@ -27,9 +27,15 @@
   --text-sm--line-height: 20px;
   --text-base: 14px;
   --text-base--line-height: 22px;
+  --text-lead: 16px;
+  --text-lead--line-height: 24px;
+  --text-lead--letter-spacing: -0.02em;
   --text-title: 22px;
   --text-title--line-height: 28px;
   --text-title--letter-spacing: -0.02em;
+  --text-display: 32px;
+  --text-display--line-height: 40px;
+  --text-display--letter-spacing: -0.03em;
 
   --shadow-specular: inset 0 1px 0 rgb(255 255 255 / 0.05);
   --shadow-float: 0 12px 32px rgb(0 0 0 / 0.4);
@@ -131,6 +137,42 @@
 
   .btn-primary:hover:not(:disabled) {
     @apply border-transparent bg-cobalt-hover;
+  }
+
+  /* For the few large buttons on a screen of their own. */
+  .btn-lift {
+    border-color: rgb(255 255 255 / 0.08);
+  }
+
+  .btn-lift:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .btn-lift:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* One answer of a question. The input inside is there for the keyboard, and hidden. */
+  .option {
+    @apply relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-line bg-well px-4 py-2.5 text-dim transition-colors hover:border-line-strong hover:text-ink;
+  }
+
+  .option:has(:checked) {
+    @apply bg-raised text-ink;
+    border-color: rgb(255 255 255 / 0.3);
+  }
+
+  .option:has(:focus-visible) {
+    outline: 2px solid rgb(255 255 255 / 0.6);
+    outline-offset: 1px;
+  }
+
+  .option-mark {
+    @apply flex size-4 shrink-0 items-center justify-center border border-line-strong text-shell transition-colors;
+  }
+
+  .option:has(:checked) .option-mark {
+    @apply border-ink bg-ink;
   }
 
   .icon-btn {

@@ -13,6 +13,15 @@ Fuse is a desktop command center for AI coding agents. It runs cloud agents and 
 | Phase 1 | Free GitHub launch for 50 users |
 | Phase 2 | Paid scale-up |
 
+## From sign-in to a mission
+
+1. **Sign in** with Google or GitHub, once. The page opens in the system browser and returns to Fuse through `fuse://auth/callback`. The session is encrypted on the PC, so Fuse stays signed in after a restart and also opens offline.
+2. **"What is your idea?"** follows when there is no mission yet, and on every New mission. The user picks the agent and the folder.
+3. **Questions.** The chosen agent reads the project and asks 3 or 4 questions about the idea, one at a time, with options and room for the user's own words. Any question can be skipped. When the agent cannot answer, a standard set follows with the reason.
+4. **Launch.** The idea and the answers are stored with the mission as its brief. Every agent run of that mission gets them.
+
+Sign-in opens the app and nothing more for now: missions, projects, and output stay on the PC.
+
 ## Agent lifecycle
 
 Every mission moves through five stages, in this order:
@@ -22,12 +31,14 @@ Every mission moves through five stages, in this order:
 | Stage | What happens | Opens when |
 | --- | --- | --- |
 | Plan | An agent reads the project and writes a plan. It cannot edit files. | Always |
-| Spec | Optional. An agent turns the plan into contracts and checks. It cannot edit files. | Always |
+| Spec | Optional. An agent turns the plan into contracts and checks. It cannot edit files. | A plan finished |
 | Build | An agent edits the mission's worktree. | The user approved a plan or spec |
 | Verify | Fuse runs the project's own typecheck, build, and test scripts. | A build finished |
 | Ship | Fuse commits the worktree and brings the base branch up to it, or discards it. | Every check passed, and no file changed since |
 
-The main process enforces these gates. The rule is `stageBlocker` in `packages/shared/src/lifecycle.ts`.
+The main process enforces these gates. The rule is `stageBlocker` in `packages/shared/src/lifecycle.ts`, next to the stage names.
+
+A mission only moves through the button of its current stage. In the lifecycle bar, finished stages open for reading, and later stages stay locked.
 
 ### Running agents
 
@@ -36,6 +47,11 @@ The main process enforces these gates. The rule is `stageBlocker` in `packages/s
 - Antigravity and Codex cannot run missions yet.
 - One run per mission at a time. A run ends when it finishes, fails, or is stopped, and it never outlives Fuse.
 - Every run, its output, and the last checks are stored on the PC.
+
+### Deleting
+
+- Deleting a mission stops its agent and removes its worktree, its branch, and its history.
+- Deleting a workspace removes it and its missions from Fuse. Nothing in its folder is touched, so worktrees and `fuse/` branches that are left there stay too.
 
 ### Isolation
 
@@ -66,6 +82,7 @@ A native desktop app: an obsidian shell, one raised canvas, soft borders, and on
 - Workspaces, and the missions of the active workspace
 - Agent squad: connected agents and their models
 - Local engine status
+- Account, with Sign out
 
 ### Canvas: Command and Execution
 
@@ -116,5 +133,6 @@ The model list and thresholds are in `packages/agent-core/src/local-brain/routin
 | Language | TypeScript, strict |
 | Renderer | React, Vite, Tailwind CSS |
 | Local persistence | SQLite through Node's built-in `node:sqlite` |
+| Sign-in | Supabase Auth with Google and GitHub |
 
 `node:sqlite` replaces `better-sqlite3`: Electron ships it, so no worktree or user machine needs native build tools, and the same store runs in plain Node tests.

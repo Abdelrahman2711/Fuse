@@ -1,5 +1,7 @@
+export * from './auth.ts';
 export * from './execution.ts';
 export * from './hardware.ts';
+export * from './intake.ts';
 export * from './lifecycle.ts';
 export * from './ipc.ts';
 export * from './local-engine.ts';

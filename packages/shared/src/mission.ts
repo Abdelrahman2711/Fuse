@@ -1,3 +1,5 @@
+import type { MissionBrief } from './intake.ts';
+
 export const LIFECYCLE_STAGES = ['plan', 'spec', 'build', 'verify', 'ship'] as const;
 
 export type LifecycleStage = (typeof LIFECYCLE_STAGES)[number];
@@ -54,6 +56,7 @@ interface MissionEventBase {
 export type MissionEvent = MissionEventBase &
   (
     | { kind: 'created' }
+    | { kind: 'brief'; brief: MissionBrief }
     | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
     | { kind: 'message'; text: string }
     | { kind: 'merged'; branchName: string; baseBranch: string }
@@ -68,6 +71,7 @@ export interface CreateMissionInput {
   title: string;
   /** Must be the path of a known `Workspace`. */
   workspacePath: string;
+  brief: MissionBrief;
 }
 
 export interface UpdateMissionStageInput {

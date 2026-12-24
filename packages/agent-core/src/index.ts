@@ -11,6 +11,7 @@ export {
   snapshotWorktree,
   worktreeDirectory,
 } from './git/worktree-manager.ts';
+export { buildIntakePrompt, parseIntakeQuestions, STANDARD_INTAKE_QUESTIONS } from './intake.ts';
 export { scanHardware } from './local-brain/hardware.ts';
 export { getLocalEngineStatus } from './local-brain/status.ts';
 export { buildPrompt } from './prompts.ts';

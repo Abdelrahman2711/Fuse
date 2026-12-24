@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatBytes, shortCpuName, shortGpuName } from './format.ts';
+import { type AgentRun, LIFECYCLE_STAGES, type MissionSession } from '@fuse/shared';
+import { formatBytes, missionTitle, shortCpuName, shortGpuName, stageState } from './format.ts';
 
 test('CPU names lose the marketing words but keep the model', () => {
   const cases: [string, string][] = [
@@ -33,4 +34,23 @@ test('sizes use one decimal from 1 GB up', () => {
   assert.equal(formatBytes(3.32e9), '3.1 GB');
   assert.equal(formatBytes(31.7 * 1024 ** 3), '31.7 GB');
   assert.equal(formatBytes(512 * 1024 ** 2), '512 MB');
+});
+
+test('a mission is named after the first line of its idea, cut between words', () => {
+  assert.equal(missionTitle('  Add   dark mode\nwith a switch'), 'Add dark mode');
+  const long = missionTitle(`Let people export, filter, ${'and share '.repeat(12)}`);
+  assert.ok(long.length <= 81 && long.endsWith('share…'), long);
+  assert.equal(missionTitle('x'.repeat(300)).length, 81);
+});
+
+test('earlier stages can be read, later ones are locked, and a spec that never ran was skipped', () => {
+  const mission: MissionSession = {
+    id: 'm', title: 't', workspacePath: '/w', worktreePath: null, stage: 'build', status: 'active', createdAt: 1, updatedAt: 1,
+  };
+  const run: AgentRun = {
+    id: 'r', missionId: 'm', runnerId: 'claude', stage: 'plan', status: 'succeeded', startedAt: 1, endedAt: 2,
+  };
+  const states = (runs: AgentRun[]) => LIFECYCLE_STAGES.map((stage) => stageState(stage, mission, runs));
+  assert.deepEqual(states([run]), ['done', 'skipped', 'current', 'locked', 'locked']);
+  assert.deepEqual(states([run, { ...run, stage: 'spec' }]), ['done', 'done', 'current', 'locked', 'locked']);
 });

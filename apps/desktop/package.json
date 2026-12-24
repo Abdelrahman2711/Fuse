@@ -15,6 +15,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fuse/agent-core": "0.0.0",
     "@fuse/shared": "0.0.0",
+    "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

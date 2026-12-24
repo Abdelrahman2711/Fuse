@@ -1,12 +1,15 @@
-import type {
-  AgentNode,
-  AgentStatus,
-  LifecycleStage,
-  LocalEngineStatus,
-  LocalRuntimeId,
-  MissionEvent,
-  MissionSession,
-  MissionStatus,
+import {
+  type AgentNode,
+  type AgentRun,
+  type AgentStatus,
+  LIFECYCLE_STAGES,
+  type LifecycleStage,
+  type LocalEngineStatus,
+  type LocalRuntimeId,
+  type MissionEvent,
+  type MissionSession,
+  type MissionStatus,
+  STAGE_LABELS,
 } from '@fuse/shared';
 
 const GiB = 1024 ** 3;
@@ -114,14 +117,6 @@ export function formatIpcError(error: unknown): string {
   return cleaned || 'Unexpected error.';
 }
 
-export const STAGE_LABELS: Record<LifecycleStage, string> = {
-  plan: 'Plan',
-  spec: 'Spec',
-  build: 'Build',
-  verify: 'Verify',
-  ship: 'Ship',
-};
-
 export const STAGE_DESCRIPTIONS: Record<LifecycleStage, string> = {
   plan: 'Frame goal, constraints, and approach',
   spec: 'Define contracts, interfaces, and checks',
@@ -129,6 +124,17 @@ export const STAGE_DESCRIPTIONS: Record<LifecycleStage, string> = {
   verify: 'Run tests, typechecks, and reviews',
   ship: 'Finalize, commit, and deliver',
 };
+
+/** `done` stages can be looked at again. Only the current one takes work. */
+export type StageState = 'current' | 'done' | 'skipped' | 'locked';
+
+export function stageState(stage: LifecycleStage, mission: MissionSession, runs: AgentRun[]): StageState {
+  const distance = LIFECYCLE_STAGES.indexOf(stage) - LIFECYCLE_STAGES.indexOf(mission.stage);
+  if (distance === 0) return 'current';
+  if (distance > 0) return 'locked';
+  // An approved plan can go straight to a build.
+  return stage === 'spec' && !runs.some((run) => run.stage === 'spec') ? 'skipped' : 'done';
+}
 
 export const RUNTIME_LABELS: Record<LocalRuntimeId, string> = {
   magnitude: 'Magnitude',
@@ -169,6 +175,17 @@ export function agentLabel({ name, model }: AgentNode): string {
   return model ? `${name} (${model})` : name;
 }
 
+const TITLE_MAX_CHARS = 80;
+
+/** A mission's title from the first line of its idea, cut between words. */
+export function missionTitle(idea: string): string {
+  const line = idea.trim().split('\n', 1)[0]?.replace(/\s+/g, ' ').trim() ?? '';
+  if (line.length <= TITLE_MAX_CHARS) return line;
+  const cut = line.slice(0, TITLE_MAX_CHARS);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:.-]+$/, '')}…`;
+}
+
 /** "Mission 03": the mission's place in its workspace, oldest first. */
 export function missionLabel(mission: MissionSession, missions: MissionSession[]): string {
   const earlier = missions.filter(
@@ -182,6 +199,8 @@ export function eventLabel(event: MissionEvent): string {
   switch (event.kind) {
     case 'created':
       return 'Mission created';
+    case 'brief':
+      return 'Your idea';
     case 'stage-changed':
       return `Moved from ${STAGE_LABELS[event.from]} to ${STAGE_LABELS[event.to]}`;
     case 'message':

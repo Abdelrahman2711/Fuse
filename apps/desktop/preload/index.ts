@@ -1,7 +1,10 @@
 import {
+  type FuseAuthInvokeApi,
   type FuseInvokeApi,
   type FuseIpcApi,
   type AgentStreamEvent,
+  IPC_AUTH_CALLBACK_CHANNEL,
+  IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   IPC_TELEMETRY_CHANNEL,
@@ -13,6 +16,11 @@ const invoke =
   <Method extends keyof FuseInvokeApi>(method: Method) =>
   (...args: Parameters<FuseInvokeApi[Method]>) =>
     ipcRenderer.invoke(IPC_INVOKE_CHANNELS[method], ...args);
+
+const invokeAuth =
+  <Method extends keyof FuseAuthInvokeApi>(method: Method) =>
+  (...args: Parameters<FuseAuthInvokeApi[Method]>) =>
+    ipcRenderer.invoke(IPC_AUTH_CHANNELS[method], ...args);
 
 /** Forwards one push channel and returns the unsubscribe function. */
 const subscribe =
@@ -26,12 +34,24 @@ const subscribe =
   };
 
 const api: FuseIpcApi = {
+  auth: {
+    openSignIn: invokeAuth('openSignIn'),
+    onCallback: subscribe<void>(IPC_AUTH_CALLBACK_CHANNEL),
+    takeCallback: invokeAuth('takeCallback'),
+    getItem: invokeAuth('getItem'),
+    setItem: invokeAuth('setItem'),
+    removeItem: invokeAuth('removeItem'),
+  },
   scanHardware: invoke('scanHardware'),
   getLocalEngineStatus: invoke('getLocalEngineStatus'),
   listWorkspaces: invoke('listWorkspaces'),
   addWorkspace: invoke('addWorkspace'),
+  deleteWorkspace: invoke('deleteWorkspace'),
   listMissions: invoke('listMissions'),
+  askIntakeQuestions: invoke('askIntakeQuestions'),
+  cancelIntakeQuestions: invoke('cancelIntakeQuestions'),
   createMission: invoke('createMission'),
+  deleteMission: invoke('deleteMission'),
   updateMissionStage: invoke('updateMissionStage'),
   listMissionEvents: invoke('listMissionEvents'),
   postMissionMessage: invoke('postMissionMessage'),

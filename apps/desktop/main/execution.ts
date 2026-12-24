@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs';
 import {
   type AgentRunner,
+  buildIntakePrompt,
   buildPrompt,
   createWorktree,
   describeWorktree,
@@ -8,20 +10,25 @@ import {
   hasUncommittedChanges,
   listProjectFiles,
   mergeWorktree,
+  parseIntakeQuestions,
   removeWorktree,
   runChecks,
   snapshotWorktree,
+  STANDARD_INTAKE_QUESTIONS,
   type WorktreeRecord,
   worktreeDirectory,
 } from '@fuse/agent-core';
 import {
   type AgentRunnerId,
   type AgentStreamEvent,
+  type AskIntakeQuestionsInput,
   type FileDiffSummary,
+  type IntakeQuestions,
   type LifecycleStage,
   MISSION_MESSAGE_MAX_LENGTH,
   type MissionExecution,
   type MissionSession,
+  STAGE_LABELS,
   type StartRunResult,
   stageBlocker,
   type VerifyResult,
@@ -30,6 +37,8 @@ import {
 import type { Store } from './db/index.ts';
 
 const PROJECT_FILES_MAX = 400;
+/** Long enough for a local model that has to load first. */
+const QUESTIONS_TIMEOUT_MS = 180_000;
 
 interface ExecutionOptions {
   store: Store;
@@ -59,9 +68,12 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
   const activeRuns = new Map<string, ActiveRun>();
   /** What each mission is busy with. Two things at once could edit or delete the same files. */
   const busy = new Map<string, string>();
-  const checks = new Set<AbortController>();
-  /** Checks and git work in progress, which must end before Fuse quits. */
-  const pending = new Set<Promise<unknown>>();
+  /** Running checks, by mission. */
+  const checks = new Map<string, AbortController>();
+  /** Checks and git work in progress, by mission. They must end before Fuse quits. */
+  const pending = new Map<string, Promise<unknown>>();
+  /** The agent that writes intake questions now. The page shows one intake at a time. */
+  let asking: { controller: AbortController; ended: Promise<unknown> } | null = null;
 
   store.failInterruptedRuns();
 
@@ -74,14 +86,22 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
 
   async function exclusively<T>(missionId: string, activity: string, work: () => Promise<T>): Promise<T> {
     const release = claim(missionId, activity);
-    const working = work();
-    pending.add(working);
-    try {
-      return await working;
-    } finally {
-      pending.delete(working);
+    const working = work().finally(() => {
+      pending.delete(missionId);
       release();
-    }
+    });
+    pending.set(missionId, working);
+    return working;
+  }
+
+  /** Stops the mission's run and checks, and waits for them and for git to end. */
+  async function stopWork(missionId: string): Promise<void> {
+    checks.get(missionId)?.abort();
+    const runs = [...activeRuns.values()].filter((run) => run.missionId === missionId);
+    for (const { controller } of runs) controller.abort();
+    await Promise.allSettled([...runs.map(({ ended }) => ended), pending.get(missionId)]);
+    const current = busy.get(missionId);
+    if (current) throw new Error(`Wait until ${current}.`);
   }
 
   function requireOpen(missionId: string): MissionSession {
@@ -165,7 +185,9 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     const prompt = requireText(request, 'The message', MISSION_MESSAGE_MAX_LENGTH);
     const mission = requireOpen(missionId);
     const { stage } = mission;
-    if (stage === 'verify' || stage === 'ship') throw new Error('Go back to Build to change the code.');
+    if (stage === 'verify' || stage === 'ship') {
+      throw new Error(`Go back to ${STAGE_LABELS.build} to change the code.`);
+    };
     if (stage === 'build' && runnerId === 'local-brain') {
       throw new Error('Local Brain can plan but not edit files yet. Pick Claude to build.');
     }
@@ -182,6 +204,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
       const fullPrompt = buildPrompt({
         stage,
         title: mission.title,
+        brief: store.getBrief(missionId),
         request: prompt,
         plan: store.getPlan(missionId),
         failedChecks:
@@ -228,6 +251,44 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
     }
   }
 
+  /** Never rejects: whatever goes wrong becomes the reason for the standard questions. */
+  async function askAgent(
+    runnerId: AgentRunnerId,
+    idea: string,
+    cwd: string,
+    cancelled: AbortSignal,
+  ): Promise<IntakeQuestions> {
+    const useStandard = (fallbackReason: string) => ({ questions: STANDARD_INTAKE_QUESTIONS, fallbackReason });
+    try {
+      const runner = await createRunner(runnerId);
+      const warning = await runner.preflight();
+      if (warning) return useStandard(warning.message);
+      const prompt = buildIntakePrompt(idea, await listProjectFiles(cwd, PROJECT_FILES_MAX));
+      const timeout = AbortSignal.timeout(QUESTIONS_TIMEOUT_MS);
+      let failure = '';
+      const { status, text } = await runner.run({
+        missionId: '',
+        runId: '',
+        prompt,
+        cwd,
+        access: 'read',
+        signal: AbortSignal.any([cancelled, timeout]),
+        // No mission exists yet, so nothing is recorded or shown.
+        emit(event) {
+          if (event.type === 'error') failure = event.content;
+        },
+      });
+      if (timeout.aborted) return useStandard('The agent took too long to answer.');
+      if (status !== 'succeeded') return useStandard(failure);
+      const questions = parseIntakeQuestions(text);
+      return questions
+        ? { questions, fallbackReason: null }
+        : useStandard('The agent answered in a form that Fuse cannot read.');
+    } catch (error) {
+      return useStandard(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   return {
     getExecution,
     startRun,
@@ -243,10 +304,29 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
       return [...activeRuns.values()].find((run) => run.runnerId === runnerId)?.missionId ?? null;
     },
 
+    async askQuestions({ idea, workspacePath, runnerId }: AskIntakeQuestionsInput): Promise<IntakeQuestions> {
+      const text = requireText(idea, 'The idea', MISSION_MESSAGE_MAX_LENGTH);
+      if (!store.listWorkspaces().some(({ path }) => path === workspacePath)) {
+        throw new Error('Add this folder as a workspace first.');
+      }
+      asking?.controller.abort();
+      const controller = new AbortController();
+      const answering = askAgent(runnerId, text, workspacePath, controller.signal);
+      asking = { controller, ended: answering };
+      const result = await answering;
+      if (controller.signal.aborted) throw new Error('The questions were cancelled.');
+      return result;
+    },
+
+    async cancelQuestions(): Promise<void> {
+      asking?.controller.abort();
+      await asking?.ended;
+    },
+
     async updateStage(missionId: string, stage: LifecycleStage): Promise<MissionSession> {
       const mission = requireOpen(missionId);
       if (mission.stage === stage) return mission;
-      const blocker = stageBlocker(stage, mission.status, await getExecution(missionId));
+      const blocker = stageBlocker(stage, mission, await getExecution(missionId));
       if (blocker) throw new Error(`${blocker}.`);
       return exclusively(missionId, 'the stage changes', async () => store.updateMissionStage({ missionId, stage }));
     },
@@ -272,7 +352,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
         const record = store.getWorktree(missionId);
         const cwd = await workingDirectory(mission, record);
         const controller = new AbortController();
-        checks.add(controller);
+        checks.set(missionId, controller);
         try {
           const commands = await findChecks(cwd, {
             install: record !== null,
@@ -289,7 +369,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
           }
           return results;
         } finally {
-          checks.delete(controller);
+          checks.delete(missionId);
         }
       });
     },
@@ -298,7 +378,7 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
       const text = requireText(message, 'The commit message', MISSION_MESSAGE_MAX_LENGTH);
       const mission = requireOpen(missionId);
       return exclusively(missionId, 'the merge ends', async () => {
-        if (mission.stage !== 'ship') throw new Error('Move the mission to Ship first.');
+        if (mission.stage !== 'ship') throw new Error(`Move the mission to ${STAGE_LABELS.ship} first.`);
         if (!(await isVerified(missionId))) throw new Error('Files changed after the checks passed. Run the checks again.');
         const record = store.getWorktree(missionId);
         if (!record) return store.completeMission(missionId, null);
@@ -322,12 +402,37 @@ export function createExecution({ store, send, createRunner }: ExecutionOptions)
       });
     },
 
+    async deleteMission(missionId: string): Promise<MissionSession[]> {
+      const { workspacePath } = store.getMission(missionId);
+      await stopWork(missionId);
+      await exclusively(missionId, 'the mission is deleted', async () => {
+        const record = store.getWorktree(missionId);
+        if (record) {
+          await removeWorktree(workspacePath, record).catch((error: unknown) => {
+            // A project that was moved or deleted has no git to clean up, and must not keep its missions forever.
+            if (existsSync(record.worktreePath)) throw error;
+            console.warn(`Could not clean up after ${record.branchName}:`, error);
+          });
+        }
+        store.deleteMission(missionId);
+      });
+      return store.listMissions();
+    },
+
+    /** Removes the workspace from Fuse only. Nothing in its folder is touched, worktrees included. */
+    async deleteWorkspace(path: string): Promise<void> {
+      const missions = store.listMissions().filter(({ workspacePath }) => workspacePath === path);
+      await Promise.all(missions.map(({ id }) => stopWork(id)));
+      store.deleteWorkspace(path);
+    },
+
     /** Ends every run and check, and lets git finish what it started. Call it before Fuse quits. */
     async shutdown(): Promise<void> {
-      for (const controller of checks) controller.abort();
+      for (const controller of checks.values()) controller.abort();
+      asking?.controller.abort();
       const runs = [...activeRuns.values()];
       for (const { controller } of runs) controller.abort();
-      await Promise.allSettled([...runs.map(({ ended }) => ended), ...pending]);
+      await Promise.allSettled([...runs.map(({ ended }) => ended), ...pending.values(), asking?.ended]);
     },
   };
 }

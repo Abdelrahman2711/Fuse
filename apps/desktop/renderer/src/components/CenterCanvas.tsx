@@ -1,4 +1,12 @@
-import type { AgentNode, AgentRun, AgentStreamEvent, MissionEvent, MissionSession } from '@fuse/shared';
+import type {
+  AgentNode,
+  AgentRun,
+  AgentStreamEvent,
+  LifecycleStage,
+  MissionBrief,
+  MissionEvent,
+  MissionSession,
+} from '@fuse/shared';
 import { Blocks, Bug, FolderPlus, SquarePlus, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { splitNote } from '../lib/code.ts';
@@ -39,8 +47,29 @@ function Note({ text }: { text: string }) {
   );
 }
 
+/** The idea, and what the user answered to the questions about it. */
+function Brief({ brief: { idea, answers } }: { brief: MissionBrief }) {
+  return (
+    <div className="space-y-3">
+      <Note text={idea} />
+      {answers.length > 0 && (
+        <dl className="card space-y-3 p-4">
+          {answers.map(({ questionId, question, selected, custom }) => (
+            <div key={questionId}>
+              <dt className="break-words text-dim">{question}</dt>
+              <dd className="mt-0.5 text-base break-words">
+                {[...selected, custom].filter((answer) => answer !== null).join(', ')}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
 function TimelineItem({ event }: { event: MissionEvent }) {
-  const isNote = event.kind === 'message';
+  const isNote = event.kind === 'message' || event.kind === 'brief';
   return (
     <li className={isNote ? 'space-y-2' : undefined}>
       <div className="flex items-baseline justify-between gap-6 text-dim">
@@ -53,25 +82,34 @@ function TimelineItem({ event }: { event: MissionEvent }) {
           {formatEventTimestamp(event.createdAt)}
         </time>
       </div>
-      {isNote && <Note text={event.text} />}
+      {event.kind === 'message' && <Note text={event.text} />}
+      {event.kind === 'brief' && <Brief brief={event.brief} />}
     </li>
   );
 }
 
 const NO_EVENTS: AgentStreamEvent[] = [];
 
-type TimelineEntry = { at: number } & ({ event: MissionEvent } | { run: AgentRun });
+/** `stage` is the stage the mission was in at that moment. */
+type TimelineEntry = { at: number; stage: LifecycleStage } & ({ event: MissionEvent } | { run: AgentRun });
 
 /** A run starts in the same moment as the message that asked for it, and comes after it. */
 function buildTimeline(events: MissionEvent[], runs: AgentRun[]): TimelineEntry[] {
+  let stage: LifecycleStage = 'plan';
   return [
-    ...events.map((event) => ({ at: event.createdAt, event })),
-    ...runs.map((run) => ({ at: run.startedAt, run })),
+    ...events.map((event) => {
+      if (event.kind === 'stage-changed') stage = event.to;
+      else if (event.kind === 'discarded') stage = 'plan';
+      return { at: event.createdAt, stage, event };
+    }),
+    ...runs.map((run) => ({ at: run.startedAt, stage: run.stage, run })),
   ].sort((a, b) => a.at - b.at);
 }
 
 interface CenterCanvasProps {
   mission: MissionSession | null;
+  /** The finished stage to show on its own, or null for the whole mission. */
+  inspectedStage: LifecycleStage | null;
   /** The git branch of the open workspace, or null when there is none to show. */
   branch: string | null;
   agents: AgentNode[];
@@ -89,6 +127,7 @@ interface CenterCanvasProps {
 
 export function CenterCanvas({
   mission,
+  inspectedStage,
   branch,
   agents,
   view,
@@ -105,7 +144,10 @@ export function CenterCanvas({
   /** True while the newest item is in view. New content then stays in view, and never moves a reader. */
   const atEndRef = useRef(true);
   const missionId = mission?.id ?? null;
-  const entries = useMemo(() => (view ? buildTimeline(view.events, view.execution.runs) : []), [view]);
+  const entries = useMemo(() => {
+    const all = view ? buildTimeline(view.events, view.execution.runs) : [];
+    return inspectedStage ? all.filter(({ stage }) => stage === inspectedStage) : all;
+  }, [view, inspectedStage]);
   const recorded = useMemo(() => Map.groupBy(view?.execution.events ?? [], ({ runId }) => runId), [view]);
 
   // Go to the newest item when a mission opens, and when something is added to its timeline.
@@ -131,7 +173,7 @@ export function CenterCanvas({
   if (mission === null) {
     const quickActions = [
       { icon: FolderPlus, label: 'Add workspace', disabled: addingWorkspace, run: onAddWorkspace },
-      { icon: SquarePlus, label: 'New feature', run: () => onStartMission('Plan feature: ') },
+      { icon: SquarePlus, label: 'New feature', run: () => onStartMission('New feature: ') },
       { icon: Bug, label: 'Fix bug', run: () => onStartMission('Fix bug: ') },
       { icon: Blocks, label: 'Refactor', run: () => onStartMission('Refactor: ') },
     ];
@@ -154,6 +196,7 @@ export function CenterCanvas({
     );
   }
 
+  const shownStage = inspectedStage ?? mission.stage;
   const running = view?.execution.runs.some((run) => run.status === 'running') ?? false;
   const checking = activity === 'checking';
   const showChanges =
@@ -161,7 +204,7 @@ export function CenterCanvas({
     view.execution.worktree !== null &&
     !running &&
     (view.filesError !== null || view.files.length > 0) &&
-    (mission.stage === 'build' || mission.stage === 'verify' || mission.stage === 'ship');
+    (shownStage === 'build' || shownStage === 'verify' || shownStage === 'ship');
 
   return (
     <main
@@ -239,7 +282,7 @@ export function CenterCanvas({
             )}
           </div>
         )}
-        {view && mission.stage === 'verify' && (checking || view.execution.verifyResults !== null) && (
+        {view && shownStage === 'verify' && (checking || view.execution.verifyResults !== null) && (
           <div className="mt-5">
             <VerifyPanel results={view.execution.verifyResults ?? []} running={checking} />
           </div>

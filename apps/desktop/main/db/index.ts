@@ -9,6 +9,7 @@ import type {
   CreateMissionInput,
   HardwareProfile,
   LifecycleStage,
+  MissionBrief,
   MissionEvent,
   MissionSession,
   PostMissionMessageInput,
@@ -154,6 +155,15 @@ export function openStore(path: string) {
     db.prepare('DELETE FROM verifications WHERE mission_id = ?').run(missionId);
   }
 
+  /** Deletes a mission and all it left behind, children first. Runs inside a transaction. */
+  function deleteMissionRows(missionId: string): void {
+    db.prepare('DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE mission_id = ?)').run(missionId);
+    for (const table of ['runs', 'verifications', 'mission_events']) {
+      db.prepare(`DELETE FROM ${table} WHERE mission_id = ?`).run(missionId);
+    }
+    db.prepare('DELETE FROM missions WHERE id = ?').run(missionId);
+  }
+
   return {
     close: () => db.close(),
     getMission,
@@ -171,12 +181,22 @@ export function openStore(path: string) {
       return { path, name: basename(path) || path };
     },
 
+    /** Forgets the workspace and its missions. The folder is not Fuse's to delete. */
+    deleteWorkspace(path: string): void {
+      transaction(() => {
+        const missions = db.prepare('SELECT id FROM missions WHERE workspace_path = ?').all(path) as { id: string }[];
+        for (const { id } of missions) deleteMissionRows(id);
+        const { changes } = db.prepare('DELETE FROM workspaces WHERE path = ?').run(path);
+        if (changes === 0) throw new Error('That workspace does not exist.');
+      });
+    },
+
     listMissions(): MissionSession[] {
       const rows = db.prepare(`SELECT ${MISSION_COLUMNS} FROM missions ORDER BY updated_at DESC`).all();
       return rows as unknown as MissionSession[];
     },
 
-    createMission({ title, workspacePath }: CreateMissionInput): MissionSession {
+    createMission({ title, workspacePath, brief }: CreateMissionInput): MissionSession {
       return transaction(() => {
         const now = Date.now();
         const { changes } = db
@@ -189,8 +209,21 @@ export function openStore(path: string) {
            VALUES (?, ?, ?, 'plan', 'active', ?, ?)`,
         ).run(id, title, workspacePath, now, now);
         addEvent(id, now, { kind: 'created' });
+        addEvent(id, now, { kind: 'brief', brief });
         return getMission(id);
       });
+    },
+
+    deleteMission(missionId: string): void {
+      transaction(() => deleteMissionRows(getMission(missionId).id));
+    },
+
+    /** Null for a mission from before Fuse asked questions. */
+    getBrief(missionId: string): MissionBrief | null {
+      const row = db
+        .prepare(`SELECT detail -> 'brief' AS brief FROM mission_events WHERE mission_id = ? AND detail ->> 'kind' = 'brief'`)
+        .get(missionId) as { brief: string } | undefined;
+      return row ? (JSON.parse(row.brief) as MissionBrief) : null;
     },
 
     updateMissionStage({ missionId, stage }: UpdateMissionStageInput): MissionSession {

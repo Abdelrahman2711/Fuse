@@ -1,52 +1,9 @@
-import {
-  type LifecycleStage,
-  MISSION_MESSAGE_MAX_LENGTH,
-  MISSION_TITLE_MAX_LENGTH,
-  type MissionSession,
-} from '@fuse/shared';
-import { ArrowUp, ChevronDown, GitBranch, Square } from 'lucide-react';
+import { MISSION_MESSAGE_MAX_LENGTH, type MissionSession } from '@fuse/shared';
+import { ArrowUp, GitBranch, Square } from 'lucide-react';
 import { type KeyboardEvent, useState } from 'react';
-import { agentLabel } from '../lib/format.ts';
-import { type Runner, runnerBlocker } from '../lib/runners.ts';
+import type { Runner } from '../lib/runners.ts';
 import { COLUMN } from './CenterCanvas.tsx';
-import { StatusDot } from './StatusDot.tsx';
-
-function AgentSelect({
-  runners,
-  runner,
-  stage,
-  onChange,
-}: {
-  runners: Runner[];
-  runner: Runner;
-  stage: LifecycleStage;
-  onChange: (runnerId: string) => void;
-}) {
-  return (
-    <span className="pill relative shrink-0 transition-colors hover:border-line-strong hover:text-ink">
-      <span className="pointer-events-none absolute left-1.5 flex">
-        <StatusDot state={runner.status === 'running' ? 'active' : 'on'} />
-      </span>
-      <select
-        aria-label="Agent"
-        value={runner.id}
-        onChange={(event) => onChange(event.target.value)}
-        className="select h-7 max-w-72 truncate rounded-full pr-7 pl-6 leading-7"
-      >
-        {runners.map((option) => {
-          const blocker = runnerBlocker(option, stage);
-          return (
-            <option key={option.id} value={option.id} disabled={blocker !== null}>
-              {agentLabel(option)}
-              {blocker && ` · ${blocker}`}
-            </option>
-          );
-        })}
-      </select>
-      <ChevronDown size={12} className="pointer-events-none absolute right-2.5" />
-    </span>
-  );
-}
+import { AgentSelect } from './PillSelect.tsx';
 
 interface CommandDockProps {
   mission: MissionSession | null;
@@ -58,10 +15,10 @@ interface CommandDockProps {
   branch: string | null;
   /** What Send does now, for example "Saves a note". */
   hint: string;
-  /** Text typed before a mission exists. */
+  /** The idea typed before a mission exists. The intake continues with it. */
   startDraft: string;
   onChangeStartDraft: (text: string) => void;
-  onStartMission: (title: string) => void;
+  onStartMission: () => void;
   /** Resolves to true once the message is on its way, so the text can go. */
   onSend: (text: string) => Promise<boolean>;
   /** True while an action on this mission is not finished. */
@@ -93,9 +50,8 @@ export function CommandDock({
 
   const draft = mission ? (draftsByMission[mission.id] ?? '') : startDraft;
   const sending = mission !== null && sendingMissionId === mission.id;
-  const maxLength = mission ? MISSION_MESSAGE_MAX_LENGTH : MISSION_TITLE_MAX_LENGTH;
   const draftLength = draft.trim().length;
-  const canSend = !busy && !running && draftLength > 0 && draftLength <= maxLength;
+  const canSend = !busy && !running && draftLength > 0 && draftLength <= MISSION_MESSAGE_MAX_LENGTH;
 
   function changeDraft(text: string) {
     if (mission) setDraftsByMission((prev) => ({ ...prev, [mission.id]: text }));
@@ -106,7 +62,7 @@ export function CommandDock({
     if (!canSend) return;
     const text = draft.trim();
     if (!mission) {
-      onStartMission(text);
+      onStartMission();
       return;
     }
     const { id } = mission;
@@ -133,7 +89,7 @@ export function CommandDock({
         className={`dock ${COLUMN}`}
       >
         <label htmlFor="command-dock" className="sr-only">
-          {mission ? 'Message for this mission' : 'Title of a new mission'}
+          {mission ? 'Message for this mission' : 'Idea for a new mission'}
         </label>
         <textarea
           id="command-dock"
@@ -163,9 +119,9 @@ export function CommandDock({
             </span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-3 text-xs text-dim">
-            {draftLength > maxLength * 0.8 ? (
-              <span role="status" className={`font-mono ${draftLength > maxLength ? 'text-ink' : ''}`}>
-                {draftLength.toLocaleString('en-US')} / {maxLength.toLocaleString('en-US')}
+            {draftLength > MISSION_MESSAGE_MAX_LENGTH * 0.8 ? (
+              <span role="status" className={`font-mono ${draftLength > MISSION_MESSAGE_MAX_LENGTH ? 'text-ink' : ''}`}>
+                {draftLength.toLocaleString('en-US')} / {MISSION_MESSAGE_MAX_LENGTH.toLocaleString('en-US')}
               </span>
             ) : (
               <span>{hint}</span>

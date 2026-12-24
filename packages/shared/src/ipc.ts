@@ -1,3 +1,4 @@
+import type { FuseAuthApi, FuseAuthInvokeApi } from './auth.ts';
 import type {
   AgentRunnerId,
   AgentStreamEvent,
@@ -8,6 +9,7 @@ import type {
   WorktreeInfo,
 } from './execution.ts';
 import type { HardwareProfile } from './hardware.ts';
+import type { AskIntakeQuestionsInput, IntakeQuestions } from './intake.ts';
 import type { LocalEngineStatus } from './local-engine.ts';
 import type {
   AgentNode,
@@ -27,6 +29,8 @@ export type WindowAction = 'minimize' | 'toggle-maximize' | 'close';
  * Every promise rejects with a readable Error when the request is invalid or fails.
  */
 export interface FuseIpcApi {
+  auth: FuseAuthApi;
+
   /** Runs a fresh scan. Can take a few seconds. */
   scanHardware(): Promise<HardwareProfile>;
   getLocalEngineStatus(): Promise<LocalEngineStatus>;
@@ -39,12 +43,25 @@ export interface FuseIpcApi {
   listWorkspaces(): Promise<Workspace[]>;
   /** Opens the native folder picker. Resolves to null when the user cancels. */
   addWorkspace(): Promise<Workspace | null>;
+  /**
+   * Stops the workspace's runs, removes it and its missions from Fuse, and returns what is left.
+   * Never touches the folder, so worktrees in it stay too. `workspaceId` is the workspace's path.
+   */
+  deleteWorkspace(workspaceId: string): Promise<Workspace[]>;
 
   /** Most recently updated first. */
   listMissions(): Promise<MissionSession[]>;
-  /** New missions start in the `plan` stage. */
+  /**
+   * Asks an agent for three or four questions about an idea. It only reads the workspace.
+   * Resolves to standard questions when the agent cannot answer. Rejects when it is cancelled.
+   */
+  askIntakeQuestions(input: AskIntakeQuestionsInput): Promise<IntakeQuestions>;
+  cancelIntakeQuestions(): Promise<void>;
+  /** New missions start in the `plan` stage. The brief becomes the first entry of the timeline. */
   createMission(input: CreateMissionInput): Promise<MissionSession>;
-  /** Rejects with the reason from `stageBlocker` when the mission may not enter the stage. */
+  /** Stops the mission's run, deletes its worktree and branch and everything on record, and returns what is left. */
+  deleteMission(missionId: string): Promise<MissionSession[]>;
+  /** For the stage gates only. Rejects with the reason from `stageBlocker` for a move that no gate allows. */
   updateMissionStage(input: UpdateMissionStageInput): Promise<MissionSession>;
   /** Oldest first. */
   listMissionEvents(missionId: string): Promise<MissionEvent[]>;
@@ -92,7 +109,7 @@ export interface FuseIpcApi {
 }
 
 /** The request/response half of the contract. The main process must implement every one. */
-export type FuseInvokeApi = Omit<FuseIpcApi, 'onTelemetry' | 'onRunEvent'>;
+export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'onTelemetry' | 'onRunEvent'>;
 
 export const IPC_INVOKE_CHANNELS = {
   scanHardware: 'hardware:scan',
@@ -101,8 +118,12 @@ export const IPC_INVOKE_CHANNELS = {
   stopLocalBrain: 'localBrain:stop',
   listWorkspaces: 'workspaces:list',
   addWorkspace: 'workspaces:add',
+  deleteWorkspace: 'workspaces:delete',
   listMissions: 'missions:list',
+  askIntakeQuestions: 'intake:ask',
+  cancelIntakeQuestions: 'intake:cancel',
   createMission: 'missions:create',
+  deleteMission: 'missions:delete',
   updateMissionStage: 'missions:updateStage',
   listMissionEvents: 'missions:listEvents',
   postMissionMessage: 'missions:postMessage',
@@ -118,6 +139,15 @@ export const IPC_INVOKE_CHANNELS = {
   controlWindow: 'window:control',
 } as const satisfies Record<keyof FuseInvokeApi, string>;
 
+export const IPC_AUTH_CHANNELS = {
+  openSignIn: 'auth:openSignIn',
+  takeCallback: 'auth:takeCallback',
+  getItem: 'auth:getItem',
+  setItem: 'auth:setItem',
+  removeItem: 'auth:removeItem',
+} as const satisfies Record<keyof FuseAuthInvokeApi, string>;
+
+export const IPC_AUTH_CALLBACK_CHANNEL = 'auth:onCallback';
 export const IPC_TELEMETRY_CHANNEL = 'telemetry:snapshot';
 export const IPC_RUN_EVENT_CHANNEL = 'runs:onEvent';
 

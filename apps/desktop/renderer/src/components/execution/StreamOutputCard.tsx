@@ -1,7 +1,7 @@
-import type { AgentRun, AgentStreamEvent } from '@fuse/shared';
+import { type AgentRun, type AgentStreamEvent, STAGE_LABELS } from '@fuse/shared';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
-import { STAGE_LABELS, formatDuration } from '../../lib/format.ts';
+import { formatDuration } from '../../lib/format.ts';
 import { ErrorNote } from '../ErrorNote.tsx';
 import { Markdown } from '../Markdown.tsx';
 import { PathText } from '../PathText.tsx';

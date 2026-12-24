@@ -2,9 +2,12 @@ import {
   type AgentNode,
   type AgentRun,
   type AgentStreamEvent,
+  type AuthCallback,
   type FileDiffSummary,
+  type FuseAuthApi,
   type FuseIpcApi,
   type HardwareProfile,
+  type IntakeQuestion,
   LIFECYCLE_STAGES,
   type LocalEngineStatus,
   MISSION_MESSAGE_MAX_LENGTH,
@@ -244,6 +247,94 @@ const SAMPLE_STEPS: Record<'read' | 'edit', Pick<AgentStreamEvent, 'type' | 'con
   ],
 };
 
+const SAMPLE_QUESTIONS: IntakeQuestion[] = [
+  {
+    id: 'callers',
+    title: 'Which callers should share the scan?',
+    subtitle: 'The drawer and the engine picker both start one today',
+    selectionType: 'multiple',
+    options: [
+      { value: 'drawer', label: 'The hardware drawer' },
+      { value: 'engine', label: 'The engine picker' },
+      { value: 'cli', label: 'The fuse inspect command' },
+    ],
+    allowCustomInput: true,
+  },
+  {
+    id: 'stale',
+    title: 'How old may a scan be before Fuse measures again?',
+    subtitle: null,
+    selectionType: 'single',
+    options: [
+      { value: 'never', label: 'Never reuse one, only share a running scan' },
+      { value: 'minute', label: 'One minute' },
+      { value: 'session', label: 'Until Fuse restarts' },
+    ],
+    allowCustomInput: true,
+  },
+  {
+    id: 'failure',
+    title: 'What should callers get when the shared scan fails?',
+    subtitle: null,
+    selectionType: 'single',
+    options: [
+      { value: 'error', label: 'The same error for every caller' },
+      { value: 'last', label: 'The last good scan' },
+    ],
+    allowCustomInput: true,
+  },
+];
+
+const SAMPLE_USER = {
+  id: 'sample-user',
+  aud: 'authenticated',
+  email: 'mira.okafor@example.com',
+  app_metadata: {},
+  user_metadata: { full_name: 'Mira Okafor' },
+  created_at: '2026-01-01T00:00:00Z',
+};
+
+/** Signed in from the start. Add `?signin` to the address to see the sign-in screen. */
+function createMockAuth(): FuseAuthApi {
+  const items = new Map<string, string>();
+  if (!location.search.includes('signin')) {
+    const session = {
+      access_token: 'sample',
+      refresh_token: 'sample',
+      token_type: 'bearer',
+      expires_in: 86_400,
+      expires_at: Math.round(Date.now() / 1000) + 86_400,
+      user: SAMPLE_USER,
+    };
+    items.set('fuse-auth', JSON.stringify(session));
+  }
+  const listeners = new Set<() => void>();
+  let waiting: AuthCallback | null = null;
+  return {
+    async openSignIn() {
+      await delay(2500);
+      waiting = { error: 'Sample data has no accounts. Open Fuse as an app to sign in.' };
+      for (const listener of listeners) listener();
+    },
+    onCallback(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async takeCallback() {
+      const callback = waiting;
+      waiting = null;
+      return callback;
+    },
+    getItem: async (key) => items.get(key) ?? null,
+    async setItem(key, value) {
+      items.set(key, value);
+    },
+    async removeItem(key) {
+      items.delete(key);
+    },
+  };
+}
+
 type NewEvent<E = MissionEvent> = E extends MissionEvent ? Omit<E, 'id' | 'missionId'> : never;
 
 export function createMockFuseApi(): FuseIpcApi {
@@ -450,7 +541,17 @@ export function createMockFuseApi(): FuseIpcApi {
     };
   }
 
+  function deleteMissionRecords(id: string): void {
+    for (const run of executions.get(id)?.runs ?? []) stopped.add(run.id);
+    missions = missions.filter((mission) => mission.id !== id);
+    eventsByMission.delete(id);
+    executions.delete(id);
+  }
+
+  let askCount = 0;
+
   return {
+    auth: createMockAuth(),
     async scanHardware() {
       if (scanPromise) return scanPromise;
       scanPromise = (async () => {
@@ -482,6 +583,34 @@ export function createMockFuseApi(): FuseIpcApi {
       return ws;
     },
 
+    async deleteWorkspace(workspaceId) {
+      await delay(300);
+      for (const mission of missions) {
+        if (mission.workspacePath === workspaceId) deleteMissionRecords(mission.id);
+      }
+      workspaces = workspaces.filter(({ path }) => path !== workspaceId);
+      return [...workspaces];
+    },
+
+    async askIntakeQuestions({ idea }) {
+      const count = ++askCount;
+      await delay(2500);
+      if (count !== askCount) throw new Error('The questions were cancelled.');
+      // An idea with "offline" in it shows what happens without an agent.
+      return idea.includes('offline')
+        ? { questions: SAMPLE_QUESTIONS, fallbackReason: 'Claude is not signed in. Run "claude" in a terminal, sign in, then try again.' }
+        : { questions: SAMPLE_QUESTIONS, fallbackReason: null };
+    },
+    async cancelIntakeQuestions() {
+      askCount += 1;
+    },
+    async deleteMission(missionId) {
+      await delay(400);
+      requireMission(missionId);
+      deleteMissionRecords(missionId);
+      return [...missions].sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+
     async listMissions() {
       await delay(100);
       return [...missions].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -511,13 +640,8 @@ export function createMockFuseApi(): FuseIpcApi {
         updatedAt: timestamp,
       };
       missions = [mission, ...missions];
-      const ev: MissionEvent = {
-        id: nextEventId++,
-        missionId: mission.id,
-        kind: 'created',
-        createdAt: timestamp,
-      };
-      eventsByMission.set(mission.id, [ev]);
+      addEvent(mission.id, { kind: 'created', createdAt: timestamp });
+      addEvent(mission.id, { kind: 'brief', brief: input.brief, createdAt: timestamp });
       return mission;
     },
 
@@ -529,7 +653,7 @@ export function createMockFuseApi(): FuseIpcApi {
       const target = missions.find((m) => m.id === input.missionId);
       if (!target) throw new Error('Mission not found.');
       if (target.stage === input.stage) return target;
-      const blocker = stageBlocker(input.stage, target.status, requireMission(target.id).execution);
+      const blocker = stageBlocker(input.stage, target, requireMission(target.id).execution);
       if (blocker) throw new Error(`${blocker}.`);
 
       const timestamp = Date.now();

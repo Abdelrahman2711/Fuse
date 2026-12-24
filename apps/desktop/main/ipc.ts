@@ -11,20 +11,38 @@ import {
 } from '@fuse/agent-core';
 import {
   type AgentRunnerId,
+  type FuseAuthInvokeApi,
   type FuseInvokeApi,
   type HardwareProfile,
+  type IntakeAnswer,
+  IPC_AUTH_CHANNELS,
   IPC_INVOKE_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
   type LocalEngineStatus,
   MISSION_MESSAGE_MAX_LENGTH,
   MISSION_TITLE_MAX_LENGTH,
+  type MissionBrief,
 } from '@fuse/shared';
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
 import { createExecution, type Execution, requireText } from './execution.ts';
+import { createAuthHandlers } from './sign-in.ts';
 
 const DEFAULT_CONTEXT_TOKENS = 8192;
+
+/** Keeps the known fields only, because the brief is stored and sent to agents as it is. */
+function readBrief({ idea, answers }: MissionBrief): MissionBrief {
+  return {
+    idea: requireText(idea, 'The idea', MISSION_MESSAGE_MAX_LENGTH),
+    answers: answers.map(({ questionId, question, selected, custom }): IntakeAnswer => ({
+      questionId: requireText(questionId, 'The question', MISSION_MESSAGE_MAX_LENGTH),
+      question: requireText(question, 'The question', MISSION_MESSAGE_MAX_LENGTH),
+      selected: selected.map((label) => requireText(label, 'The answer', MISSION_MESSAGE_MAX_LENGTH)),
+      custom: custom === null ? null : requireText(custom, 'The answer', MISSION_MESSAGE_MAX_LENGTH),
+    })),
+  };
+}
 
 async function withBranch(workspace: StoredWorkspace) {
   return { ...workspace, branch: await readGitBranch(workspace.path) };
@@ -46,6 +64,14 @@ function localRunner(status: LocalEngineStatus): AgentRunner {
     modelSizeBytes: model.sizeBytes,
     contextTokens: recommendation.contextCapTokens ?? DEFAULT_CONTEXT_TOKENS,
   });
+}
+
+/** Registers one handler per method. The two maps have the same keys, which the compiler checks. */
+function handleAll<Api extends object>(channels: Record<keyof Api, string>, handlers: Api): void {
+  for (const method of Object.keys(channels) as (keyof Api)[]) {
+    const handler = handlers[method] as (...args: unknown[]) => Promise<unknown>;
+    ipcMain.handle(channels[method], (_event, ...args: unknown[]) => handler(...args));
+  }
 }
 
 export function registerIpcHandlers(store: Store): Execution {
@@ -85,6 +111,8 @@ export function registerIpcHandlers(store: Store): Execution {
     },
   });
 
+  const listWorkspaces = () => Promise.all(store.listWorkspaces().map(withBranch));
+
   const handlers: FuseInvokeApi = {
     scanHardware: rescan,
     getLocalEngineStatus: engineStatus,
@@ -97,7 +125,7 @@ export function registerIpcHandlers(store: Store): Execution {
       await stopOllama();
       return engineStatus();
     },
-    listWorkspaces: () => Promise.all(store.listWorkspaces().map(withBranch)),
+    listWorkspaces,
     addWorkspace: async () => {
       const options: OpenDialogOptions = { title: 'Add workspace', properties: ['openDirectory'] };
       const window = BrowserWindow.getAllWindows()[0];
@@ -106,12 +134,20 @@ export function registerIpcHandlers(store: Store): Execution {
         : dialog.showOpenDialog(options));
       return filePaths[0] ? withBranch(store.addWorkspace(filePaths[0])) : null;
     },
+    deleteWorkspace: async (workspaceId) => {
+      await execution.deleteWorkspace(workspaceId);
+      return listWorkspaces();
+    },
     listMissions: async () => store.listMissions(),
-    createMission: async ({ title, workspacePath }) =>
+    askIntakeQuestions: execution.askQuestions,
+    cancelIntakeQuestions: execution.cancelQuestions,
+    createMission: async ({ title, workspacePath, brief }) =>
       store.createMission({
         title: requireText(title, 'The mission title', MISSION_TITLE_MAX_LENGTH),
         workspacePath,
+        brief: readBrief(brief),
       }),
+    deleteMission: execution.deleteMission,
     updateMissionStage: async ({ missionId, stage }) => {
       if (!LIFECYCLE_STAGES.includes(stage)) throw new Error('That lifecycle stage does not exist.');
       return execution.updateStage(missionId, stage);
@@ -145,9 +181,7 @@ export function registerIpcHandlers(store: Store): Execution {
     },
   };
 
-  for (const method of Object.keys(IPC_INVOKE_CHANNELS) as (keyof FuseInvokeApi)[]) {
-    const handler = handlers[method] as (...args: unknown[]) => Promise<unknown>;
-    ipcMain.handle(IPC_INVOKE_CHANNELS[method], (_event, ...args: unknown[]) => handler(...args));
-  }
+  handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
+  handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers());
   return execution;
 }

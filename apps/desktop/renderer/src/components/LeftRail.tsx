@@ -1,9 +1,10 @@
-import type {
-  AgentNode,
-  LocalEngineStatus,
-  MissionSession,
-  MissionStatus,
-  Workspace,
+import {
+  type AgentNode,
+  type LocalEngineStatus,
+  type MissionSession,
+  type MissionStatus,
+  STAGE_LABELS,
+  type Workspace,
 } from '@fuse/shared';
 import {
   CircleCheck,
@@ -12,17 +13,19 @@ import {
   type LucideIcon,
   Plus,
   RefreshCw,
+  Trash2,
   TriangleAlert,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import {
   AGENT_STATUS_LABELS,
   MISSION_STATUS_LABELS,
-  STAGE_LABELS,
   describeEngine,
+  formatIpcError,
   formatRelativeTime,
 } from '../lib/format.ts';
 import { IS_MAC } from '../lib/platform.ts';
+import type { Account } from '../lib/useAuth.ts';
 import { ErrorNote } from './ErrorNote.tsx';
 import { FuseLogo } from './FuseLogo.tsx';
 import { type DotState, StatusDot } from './StatusDot.tsx';
@@ -68,6 +71,95 @@ function Hint({ children }: { children: ReactNode }) {
   return <p className="px-2 py-1.5 text-dim">{children}</p>;
 }
 
+/** A row with a delete button on hover. The question replaces the row, so one click never deletes. */
+function DeletableRow({
+  name,
+  deleteLabel,
+  consequence,
+  onDelete,
+  children,
+}: {
+  name: string;
+  deleteLabel: string;
+  /** What goes and what stays, on hover. */
+  consequence: string;
+  onDelete: () => Promise<void>;
+  children: ReactNode;
+}) {
+  const [step, setStep] = useState<'idle' | 'confirming' | 'deleting'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  /** The keyboard returns to the delete button after a question, and only then. */
+  const wasAsked = useRef(false);
+
+  async function confirm() {
+    setStep('deleting');
+    setError(null);
+    try {
+      await onDelete();
+    } catch (reason: unknown) {
+      setError(formatIpcError(reason));
+      setStep('idle');
+    }
+  }
+
+  if (step !== 'idle') {
+    return (
+      <li>
+        <div
+          role="group"
+          aria-label={`Delete ${name}?`}
+          title={consequence}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && step === 'confirming') setStep('idle');
+          }}
+          className="row bg-raised pr-1"
+        >
+          <span role="status" className="mr-auto pl-6 text-ink">
+            {step === 'deleting' ? 'Deleting' : 'Delete?'}
+          </span>
+          {step === 'confirming' && (
+            <>
+              <button type="button" onClick={() => void confirm()} className="btn h-6 rounded-md px-2 text-xs">
+                Confirm
+              </button>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setStep('idle')}
+                className="btn h-6 rounded-md px-2 text-xs"
+              >
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      </li>
+    );
+  }
+
+  return (
+    <li>
+      <div className="group/row relative">
+        {children}
+        <button
+          type="button"
+          autoFocus={wasAsked.current}
+          onClick={() => {
+            wasAsked.current = true;
+            setStep('confirming');
+          }}
+          aria-label={`${deleteLabel}: ${name}`}
+          title={`${deleteLabel}. ${consequence}`}
+          className="icon-btn absolute top-0.5 right-0.5 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+      {error && <ErrorNote message={error} className="px-2 py-1.5" />}
+    </li>
+  );
+}
+
 function MissionRow({
   mission,
   current,
@@ -93,7 +185,7 @@ function MissionRow({
       )}
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
         <span className="min-w-0 flex-1 truncate">{mission.title}</span>
-        <span className="shrink-0 font-mono text-micro text-mute">
+        <span className="shrink-0 font-mono text-micro text-mute group-hover/row:opacity-0 group-has-[.icon-btn:focus-visible]/row:opacity-0">
           {formatRelativeTime(mission.updatedAt)}
         </span>
       </span>
@@ -129,6 +221,38 @@ function AgentRow({ agent, engineName }: { agent: AgentNode; engineName: string 
   );
 }
 
+function AccountRow({ account: { name, email, avatarUrl }, onSignOut }: { account: Account; onSignOut: () => void }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  return (
+    <div className="mt-1 flex h-11 items-center gap-2 px-2">
+      {avatarUrl && avatarUrl !== failedUrl ? (
+        <img
+          src={avatarUrl}
+          alt=""
+          // Google refuses a picture request that names the page it comes from.
+          referrerPolicy="no-referrer"
+          onError={() => setFailedUrl(avatarUrl)}
+          className="size-7 shrink-0 rounded-md bg-raised object-cover"
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md bg-raised text-xs font-medium uppercase"
+        >
+          {[...name][0]}
+        </span>
+      )}
+      <span className="min-w-0 flex-1" title={email ?? name}>
+        <span className="block truncate text-sm leading-4.5">{name}</span>
+        {email !== null && email !== name && <span className="block truncate text-micro text-dim">{email}</span>}
+      </span>
+      <button type="button" onClick={onSignOut} className="btn h-7 px-2 text-xs">
+        Sign out
+      </button>
+    </div>
+  );
+}
+
 interface LeftRailProps {
   systemStatus: SystemStatus;
 
@@ -139,6 +263,7 @@ interface LeftRailProps {
   addingWorkspace: boolean;
   onOpenWorkspace: (path: string) => void;
   onAddWorkspace: () => void;
+  onDeleteWorkspace: (path: string) => Promise<void>;
   onRetryWorkspaces: () => void;
 
   /** Missions of the active workspace. */
@@ -147,6 +272,7 @@ interface LeftRailProps {
   missionsError: string | null;
   selectedMissionId: string | null;
   onSelectMission: (missionId: string) => void;
+  onDeleteMission: (missionId: string) => Promise<void>;
   onOpenNewMission: () => void;
   onRetryMissions: () => void;
 
@@ -158,6 +284,9 @@ interface LeftRailProps {
   engine: LocalEngineStatus | null;
   engineError: string | null;
   onShowEngine: () => void;
+
+  account: Account;
+  onSignOut: () => void;
 }
 
 export function LeftRail({
@@ -169,12 +298,14 @@ export function LeftRail({
   addingWorkspace,
   onOpenWorkspace,
   onAddWorkspace,
+  onDeleteWorkspace,
   onRetryWorkspaces,
   missions,
   missionsLoading,
   missionsError,
   selectedMissionId,
   onSelectMission,
+  onDeleteMission,
   onOpenNewMission,
   onRetryMissions,
   agents,
@@ -184,6 +315,8 @@ export function LeftRail({
   engine,
   engineError,
   onShowEngine,
+  account,
+  onSignOut,
 }: LeftRailProps) {
   const engineState = engine ? describeEngine(engine) : null;
   const engineName = engine && engine.engine !== 'none' && engineState ? engineState.name : null;
@@ -232,18 +365,24 @@ export function LeftRail({
               {workspaces.map((workspace) => {
                 const isActive = workspace.path === activeWorkspacePath;
                 return (
-                  <li key={workspace.path}>
+                  <DeletableRow
+                    key={workspace.path}
+                    name={workspace.name}
+                    deleteLabel="Delete workspace"
+                    consequence="Removes it and its missions from Fuse. The folder stays on disk"
+                    onDelete={() => onDeleteWorkspace(workspace.path)}
+                  >
                     <button
                       type="button"
                       aria-current={isActive ? 'true' : undefined}
                       title={workspace.path}
                       onClick={() => onOpenWorkspace(workspace.path)}
-                      className={`row ${isActive ? 'bg-raised' : ''}`}
+                      className={`row pr-9 ${isActive ? 'bg-raised' : ''}`}
                     >
                       <Folder />
                       <span className="truncate">{workspace.name}</span>
                     </button>
-                  </li>
+                  </DeletableRow>
                 );
               })}
             </ul>
@@ -273,13 +412,19 @@ export function LeftRail({
           ) : (
             <ul className="space-y-0.5">
               {missions.map((mission) => (
-                <li key={mission.id}>
+                <DeletableRow
+                  key={mission.id}
+                  name={mission.title}
+                  deleteLabel="Delete mission"
+                  consequence="Stops its agent and deletes its history, worktree, and branch"
+                  onDelete={() => onDeleteMission(mission.id)}
+                >
                   <MissionRow
                     mission={mission}
                     current={mission.id === selectedMissionId}
                     onSelect={() => onSelectMission(mission.id)}
                   />
-                </li>
+                </DeletableRow>
               ))}
             </ul>
           )}
@@ -334,6 +479,7 @@ export function LeftRail({
                 : 'Checking Local Brain'}
           </span>
         </button>
+        <AccountRow account={account} onSignOut={onSignOut} />
       </footer>
     </aside>
   );

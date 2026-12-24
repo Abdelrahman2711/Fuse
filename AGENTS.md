@@ -18,6 +18,8 @@ Run these from the repo root.
 | `npm run typecheck` | Typecheck every workspace |
 | `npm test` | Run tests with Node's built-in test runner (`*.test.ts`) |
 
+Sign-in needs `apps/desktop/.env`. Copy `.env.example` and fill in the project URL and the public anon key. Never put a service role key or an OAuth client secret in Fuse: everything named `VITE_*` ships inside the app.
+
 ## Folder ownership
 
 **Claude is the primary coder for the whole repo, backend and UI**, including `apps/desktop/renderer/`. No folder is reserved for another agent.
@@ -40,6 +42,8 @@ Boundaries that hold no matter who writes the code:
 
 `npm run typecheck` fails if any of the three is missing. A `null` metric means "not measured": leave it out of the UI, and never show it as zero.
 
+The sign-in methods are grouped under `window.fuse.auth`: their type is in `packages/shared/src/auth.ts`, their channels are in `IPC_AUTH_CHANNELS`, and their handlers are in `apps/desktop/main/sign-in.ts`.
+
 `onRunEvent` and `onTelemetry` are the two streams. A run's last event (`done` or `error`) is sent only after the run is on record, so the page reads `getMissionExecution` again when it arrives.
 
 Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at their secure defaults.
@@ -48,14 +52,23 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 
 | Part | Where |
 | --- | --- |
-| Stage gates, shared by both sides | `packages/shared/src/lifecycle.ts` |
+| Stage names, stage gates, shared by both sides | `packages/shared/src/lifecycle.ts` |
+| Intake questions: the prompt, the parser, and the standard set | `packages/agent-core/src/intake.ts` |
 | Agent runners, one per CLI or engine | `packages/agent-core/src/runners/` |
 | Worktrees, diffs, and merges | `packages/agent-core/src/git/` |
 | Checks for Verify | `packages/agent-core/src/verify.ts` |
 | One run per mission, the gates, and storage. Free of Electron, so tests can drive it | `apps/desktop/main/execution.ts` |
 | The page's side of all of it | `apps/desktop/renderer/src/lib/useMission.ts` |
+| Sign-in: the `fuse://` address and the stored session | `apps/desktop/main/sign-in.ts`, `apps/desktop/main/auth.ts` |
+| Sign-in: the page's side | `apps/desktop/renderer/src/lib/useAuth.ts` |
 
 - The renderer uses the gates to disable what would be refused. The main process enforces them.
+- Only a stage gate moves a mission. A click on the lifecycle bar opens a finished stage for reading, and nothing else.
+- Rename a stage in `STAGE_LABELS` only. Never write a stage name into a component.
+- Every mission starts from a brief: the idea and the answers. It is the mission's `brief` event, and every prompt carries it.
+- Asking for intake questions only reads, and records nothing. When the agent cannot answer, the standard questions follow with the reason, so the intake never dead-ends.
+- Deleting a mission ends its run, then removes its worktree, branch, and rows. Deleting a workspace removes rows only. Never touch its folder.
+- Sign-in opens in the system browser and returns through `fuse://auth/callback`. Only a missing stored session means signed out: a failed renewal does not, so Fuse also opens offline.
 - Plan and spec runs only read. Only a build run may edit files.
 - Never touch the user's checkout, except to fast-forward it at Ship.
 - Never delete a worktree with `git worktree remove`: on Windows it can follow a junction out of the folder. Use `removeWorktree`.
@@ -68,13 +81,13 @@ Keep Electron's `sandbox`, `contextIsolation`, and `nodeIntegration` settings at
 - **Character:** exact, steady, current-carrying.
 - **World:** the electrical panel. Obsidian enamel, a glass fuse, one live conductor.
 - **Moment:** the logo on the start screen, and the code card inside a mission. Everything around them stays quiet.
-- **Signature:** the Fuse logo, three parallel cobalt blades. Its geometry and colors are locked in `FuseLogo.tsx`. Never redraw, recolor, outline, or animate it. Use it in the rail header, on the start screen, and as the app icon (`apps/desktop/resources/`) only.
+- **Signature:** the Fuse logo, three parallel cobalt blades. Its geometry and colors are locked in `FuseLogo.tsx`. Never redraw, recolor, outline, or animate it. Use it in the rail header, on the sign-in, intake, and start screens, and as the app icon (`apps/desktop/resources/`) only.
 
 ## Layout
 
-Two panes, with no permanent right sidebar.
+Two panes, with no permanent right sidebar. Sign-in and the intake come before them, each as one centered column on the bare shell (`FocusFrame.tsx`).
 
-- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Agent squad, and the engine status row at the bottom.
+- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Agent squad, and at the bottom the engine status row and the account row with Sign out.
 - **Canvas:** one raised container, inset 8px from the top, right, and bottom of the window. It holds a 56px header, a content column of at most 780px, and the command dock.
 - **Header:** breadcrumb on the left, the 5-stage switch in the center, the telemetry pill and window buttons on the right.
 - **Hardware drawer:** slides over the canvas from the telemetry pill or the engine row. It never moves the content under it.
@@ -98,7 +111,7 @@ These values are locked. They are defined in `apps/desktop/renderer/src/index.cs
 | `ink` | `#F4F5F7` | Primary text |
 | `dim` | `#9CA3AF` | Secondary text |
 | `mute` | `#6B7280` | Section labels, times, placeholders, separators |
-| `cobalt` | `#2563EB` | Current stage, active dot, dock focus ring, primary button |
+| `cobalt` | `#2563EB` | Current stage, active dot, focus ring of the dock and the idea box, primary button |
 | `cobalt-hover` | `#3B82F6` | Hovered primary button |
 | `cobalt-soft` | `#60A5FA` | Highlighted code |
 
@@ -119,7 +132,7 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 
 ### Color
 
-- Cobalt is reserved for the current lifecycle stage, active dots, the focused dock, and the primary button. The Fuse logo and highlighted code are the only other blue.
+- Cobalt is reserved for the current lifecycle stage, active dots, the focused dock or idea box, and the primary button. The Fuse logo and highlighted code are the only other blue.
 - Load bars, selected rows, and keyboard focus rings are neutral.
 - Diff lines are the one place with green and red: a 10% tint behind added and removed lines, next to the + and - signs.
 - No gradients, glows, colored shadows, glass, `backdrop-blur`, or background shapes. No purple, violet, indigo, or magenta.
@@ -128,12 +141,13 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 ### Type and icons
 
 - Inter for interface text. JetBrains Mono for live metrics, branch names, paths, times, and code. Both fonts ship with the app. Every number uses `tabular-nums`.
-- Sizes are 11, 12, 13, and 14px, and 22px bold with -0.02em tracking for a mission title. Other text is 400 or 500. The brand name is 600.
+- Sizes are 11, 12, 13, and 14px, and 22px bold with -0.02em tracking for a mission title or a question. The sign-in and idea headings are 32px bold with -0.03em. Other text is 400 or 500. The brand name is 600, and 16px on the sign-in screen.
 - Sentence case, with one exception: rail section labels are uppercase, 11px, `tracking-wider`, in `mute`.
 - Icons come from `lucide-react`, 14 to 16px with a 1.5 stroke, in the color of the text beside them. No emoji, sparkles, robots, rockets, or wands, and no icon inside a tile or circle.
 
 ### Controls and motion
 
+- A delete asks in place, inside the row: `Delete?`, Confirm, and Cancel. The keyboard starts on Cancel.
 - Every control has hover, pressed, disabled, and focus states, works from the keyboard, and shows a 2px focus ring.
 - Transitions name their properties and take 120ms with `ease-out`. Never animate width, height, or layout position. Nothing loops, pulses, or bounces.
 - A status dot always has a text equivalent: solid is on, hollow is off, cobalt is active.

@@ -1,4 +1,4 @@
-import type { MissionSession } from '@fuse/shared';
+import { type MissionSession, STAGE_LABELS } from '@fuse/shared';
 import { useState } from 'react';
 import type { Runner } from '../../lib/runners.ts';
 import type { MissionActions, MissionActivity, MissionView } from '../../lib/useMission.ts';
@@ -77,7 +77,7 @@ export function StageGate(props: StageGateProps) {
             text: planner ? `No ${mission.stage} yet` : 'No agent is ready. Install Claude Code or start Ollama',
             actions: isSpec
               ? ask('Write the spec', 'Write the spec for this mission')
-              : ask(planner ? `Plan with ${planner.name}` : 'Plan', 'Plan this mission'),
+              : ask(planner ? `${STAGE_LABELS.plan} with ${planner.name}` : STAGE_LABELS.plan, 'Plan this mission'),
           };
         }
         return {
@@ -86,10 +86,10 @@ export function StageGate(props: StageGateProps) {
               ? noBuilder
               : worksInFolder
                 ? 'Not a git repository, so the agent edits this folder directly'
-                : `${isSpec && hasSpec ? 'Spec' : 'Plan'} ready. No file changes until you approve it`,
+                : `${isSpec && hasSpec ? STAGE_LABELS.spec : STAGE_LABELS.plan} ready. No file changes until you approve it`,
           actions: [
             ...(hasSpec ? [] : ask('Write a spec', 'Write the spec for this plan', 'spec')),
-            build('Approve & Build', 'Build the approved plan', true),
+            build(`Approve & ${STAGE_LABELS.build}`, 'Build the approved plan', true),
           ],
         };
       }
@@ -113,13 +113,13 @@ export function StageGate(props: StageGateProps) {
         if (failed > 0) {
           return {
             text: `${failed} of ${verifyResults.length} checks failed`,
-            actions: [check('Run again'), build('Fix in Build', 'Fix the failed checks', true)],
+            actions: [check('Run again'), build(`Fix in ${STAGE_LABELS.build}`, 'Fix the failed checks', true)],
           };
         }
         if (!verified) return { text: 'Files changed after the checks', actions: [check('Run checks again')] };
         return {
           text: verifyResults.length === 0 ? 'This project has no checks to run' : 'All checks passed',
-          actions: [{ label: 'Continue to Ship', run: () => void actions.move('ship') }],
+          actions: [{ label: `Continue to ${STAGE_LABELS.ship}`, run: () => void actions.move('ship') }],
         };
       }
       case 'ship':

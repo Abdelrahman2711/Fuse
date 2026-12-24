@@ -1,8 +1,10 @@
-import type { VerifyResult } from '@fuse/shared';
+import type { MissionBrief, VerifyResult } from '@fuse/shared';
 
 export interface PromptInput {
   stage: 'plan' | 'spec' | 'build';
   title: string;
+  /** Null for a mission from before Fuse asked questions. */
+  brief: MissionBrief | null;
   request: string;
   /** The newest plan or spec, or null before the first one. */
   plan: string | null;
@@ -22,14 +24,21 @@ Answer with the specification only, in Markdown: behavior including edge cases a
 Do not commit, push, or change branches: Fuse does that. You cannot run most shell commands, because Fuse runs the project's checks after you. Finish with a short summary of what changed and anything that is left open.`,
 };
 
+const describeAnswers = ({ answers }: MissionBrief): string =>
+  answers
+    .map(({ question, selected, custom }) => `Q: ${question}\nA: ${[...selected, custom].filter(Boolean).join('; ')}`)
+    .join('\n\n');
+
 /** Each run starts fresh, so the prompt carries everything the agent needs to know. */
-export function buildPrompt({ stage, title, request, plan, failedChecks, projectFiles }: PromptInput): string {
+export function buildPrompt({ stage, title, brief, request, plan, failedChecks, projectFiles }: PromptInput): string {
   const planTag = stage === 'build' ? 'approved_plan' : 'current_plan';
   return [
     TASKS[stage],
     projectFiles &&
       `You cannot open files. Work from the file names below, and say which files you would need to read to be sure.\n<project_files>\n${projectFiles.join('\n')}\n</project_files>`,
     `<mission>\n${title}\n</mission>`,
+    brief && `<idea>\n${brief.idea}\n</idea>`,
+    brief && brief.answers.length > 0 && `<answers_from_the_user>\n${describeAnswers(brief)}\n</answers_from_the_user>`,
     plan && `<${planTag}>\n${plan}\n</${planTag}>`,
     ...failedChecks.map(
       ({ command, output }) =>
