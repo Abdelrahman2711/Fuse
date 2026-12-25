@@ -10,7 +10,9 @@ import {
 } from '@fuse/shared';
 import { createProxy, type Env } from '../src/index.ts';
 import { createKeyPool } from '../src/key-pool.ts';
+import { buildSystemPrompt } from '../src/prompts.ts';
 import { ENDPOINTS, pickChatModel } from '../src/providers.ts';
+import { selectSkillsForTurn, SKILLS, type SkillId, type Turn } from '../src/skills.ts';
 
 const POOL = {
   nvidia: ['key-nv-1', 'key-nv-2'],
@@ -135,6 +137,115 @@ test('every persona is told to answer small talk', async () => {
     assert.equal((await send({ ...hi, persona, taskType })).status, 200);
     assert.match(calls[0]?.messages[0]?.content ?? '', /greeting or small talk/);
   }
+});
+
+/** The skills for a message to the Mentor when the first `done` checkpoints are settled. */
+const mentorSkills = (content: string, done = 0): SkillId[] =>
+  selectSkillsForTurn({
+    persona: 'mentor',
+    taskType: 'plan',
+    messages: [{ role: 'user', content }],
+    sessionState: sessionOf(specWith(SPEC_CHECKPOINTS.slice(0, done).map(({ id }) => id))),
+  });
+const agentSkills = (taskType: 'direct' | 'build', ...contents: string[]): SkillId[] =>
+  selectSkillsForTurn({ persona: 'agent', taskType, messages: contents.map((content) => ({ role: 'user', content })), sessionState: null });
+
+test('small talk selects casual-rapport, in every phase', () => {
+  for (const text of ['hi', 'Hey!', 'hello there 👋', 'how are you?', "I'm good, you?", 'Hi, who are you?', 'thanks', 'What’s up', 'مرحبا']) {
+    for (const done of [0, 5, 10]) assert.deepEqual(mentorSkills(text, done), ['casual-rapport'], `${text} at ${done}`);
+  }
+  assert.deepEqual(selectSkillsForTurn({ persona: 'mentor', taskType: 'plan', messages: hi.messages, sessionState: null }), ['casual-rapport']);
+});
+
+test('a message with content, or a yes to a proposal, is not small talk', () => {
+  for (const text of ['hi, I want an app for my plants', 'ok', 'cool', 'yes', 'good', '👍', 'what are you thinking for the design?', 'hey, how are you handling logins?']) {
+    assert.deepEqual(mentorSkills(text), ['idea-shaping'], text);
+  }
+});
+
+test('the Mentor goes from idea-shaping to scope-and-ux to spec-lock', () => {
+  const byCount = Array.from({ length: 11 }, (_, done) => mentorSkills('Mostly for students', done).join());
+  assert.deepEqual(byCount, [...Array(4).fill('idea-shaping'), ...Array(5).fill('scope-and-ux'), ...Array(2).fill('spec-lock')]);
+});
+
+test('asking to build or to wrap up selects spec-lock early', () => {
+  for (const text of ["let's build", 'Let’s build it!', "ok cool, let's just build this 🚀", 'wrap up', "I think we should wrap this up", 'ready to build', "let's wrap up, I don't care about the rest", 'lock it in']) {
+    assert.deepEqual(mentorSkills(text, 2), ['spec-lock'], text);
+  }
+  for (const text of ["let's build an app for dog walkers", "I'm not ready to build", "let's not wrap up yet", 'an app that helps shops wrap up gifts', 'I have an idea I want to build']) {
+    assert.deepEqual(mentorSkills(text, 2), ['idea-shaping'], text);
+  }
+});
+
+test('the Agent gets ui-craft for work that people see, and only then', () => {
+  assert.deepEqual(agentSkills('build', 'Build the settings screen'), ['code-execution', 'ui-craft']);
+  assert.deepEqual(agentSkills('direct', 'Fix the layout of the header'), ['architecture-plan', 'ui-craft']);
+  assert.deepEqual(agentSkills('direct', 'The design feels off', 'Which part?', 'All of it'), ['architecture-plan', 'ui-craft']);
+  assert.deepEqual(agentSkills('build', 'Retry the upload when the network drops'), ['code-execution']);
+  assert.deepEqual(agentSkills('direct', 'Require a build number'), ['architecture-plan'], 'no match inside a word');
+});
+
+test('a build order is judged by the work it asks for, not by the spec and the files around it', () => {
+  const order = (scope: string, wish: string) =>
+    [
+      '# Build order for “Plants”',
+      `## Scope of this order\n\n${scope}`,
+      '## Constraints from the spec\n\n- Look, Feel & Brand Identity: calm design',
+      '## The locked spec\n\n<mission_spec>\n## Screens\nThe home screen\n</mission_spec>',
+      `## The founder's order, word for word\n\n<order>\n${wish}\n</order>`,
+      '<project_files>\nsrc/components/Button.tsx\n</project_files>',
+    ].join('\n\n');
+  assert.deepEqual(agentSkills('build', order('Do what the order asks for.', 'Retry the upload')), ['code-execution']);
+  assert.deepEqual(agentSkills('build', order('Build this milestone: the home screen', 'Milestone 1')), ['code-execution', 'ui-craft']);
+  assert.deepEqual(agentSkills('build', order('Do what the order asks for.', 'Fix the page title')), ['code-execution', 'ui-craft']);
+});
+
+test('the Bot audits in Verify and sums up in Ship', () => {
+  const bot = (taskType: 'verify' | 'ship') => selectSkillsForTurn({ persona: 'bot', taskType, messages: hi.messages, sessionState: null });
+  assert.deepEqual(bot('verify'), ['qa-audit']);
+  assert.deepEqual(bot('ship'), ['release-ship']);
+});
+
+test('a message made to slow the selector down does not', () => {
+  const started = performance.now();
+  for (const text of [`${'thank you '.repeat(7)}x`, `${'good good '.repeat(7)}x`, 'thank you '.repeat(9_000), "let's just now ".repeat(6_000), '## Plan\n'.repeat(10_000)]) {
+    mentorSkills(text);
+    agentSkills('build', text);
+  }
+  assert.ok(performance.now() - started < 1000);
+});
+
+test('the prompt holds the skills of the turn, and the log names them', async () => {
+  const cases: [Pick<Turn, 'persona' | 'taskType'>, string, SkillId[]][] = [
+    [{ persona: 'mentor', taskType: 'plan' }, 'hi', ['casual-rapport']],
+    [{ persona: 'agent', taskType: 'direct' }, 'Fix the login', ['architecture-plan']],
+    [{ persona: 'agent', taskType: 'build' }, 'Build the settings screen', ['code-execution', 'ui-craft']],
+    [{ persona: 'bot', taskType: 'verify' }, 'How does it look?', ['qa-audit']],
+    [{ persona: 'bot', taskType: 'ship' }, 'What is in it?', ['release-ship']],
+  ];
+  for (const [who, content, expected] of cases) {
+    const { send, calls, logs } = setup(() => 'Hey');
+    const body = await (await send({ ...who, messages: [{ role: 'user', content }] })).json();
+    const system = calls[0]?.messages[0]?.content ?? '';
+    const used = Object.entries(SKILLS).flatMap(([id, text]) => (system.includes(text) ? [id] : []));
+    assert.deepEqual(used, expected);
+    assert.deepEqual(logs, [`Skills for ${who.taskType}: ${expected.join(', ')}`]);
+    assert.doesNotMatch(JSON.stringify(body), /Skills|casual-rapport/);
+  }
+});
+
+test('the prompts forbid forms, lists of questions, and AI filler', () => {
+  for (const task of ['plan', 'direct', 'verify', 'ship'] as const) {
+    const prompt = buildSystemPrompt(task, 'Ada', null, []);
+    assert.match(prompt, /Ask at most one question in a reply/);
+    assert.match(prompt, /Never write a numbered or bulleted list of questions/);
+    assert.match(prompt, /never write a template with bold labels/);
+    assert.match(prompt, /never read like a form, a survey, or an interview/);
+    assert.match(prompt, /2 to 4 short sentences/);
+    for (const filler of ['Great idea', 'Love that', 'Awesome', "Let's dive in", "I'd be happy to help"]) assert.ok(prompt.includes(`"${filler}"`), filler);
+    assert.match(prompt, /Never mention checkpoints, phases, spec fields/);
+  }
+  assert.match(buildSystemPrompt('plan', 'Ada', null, []), /propose one concrete default/);
 });
 
 test('the notes of the Mentor become a spec update and never reach the reply', async () => {

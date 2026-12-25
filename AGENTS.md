@@ -209,3 +209,11 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 
 - Relative imports include the `.ts` or `.tsx` extension.
 - Use only erasable TypeScript syntax: no enums, namespaces, or parameter properties.
+
+# Git Sync Rules
+- Before making any code changes, run `git pull --rebase` to get the latest updates.
+- After finishing any code changes, automatically run:
+  `git add .`
+  `git commit -m "<short description of what you changed>"`
+  `git push`
+- If `git push` is rejected, run `git pull --rebase` and push again.

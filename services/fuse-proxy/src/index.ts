@@ -10,6 +10,7 @@ import {
 import { BadRequest, type ChatRequest, readChatRequest } from './chat-request.ts';
 import { createKeyPool, type KeyPool, loadKeys, parseJson, type PoolDeps, PoolExhaustedError, readSecrets } from './key-pool.ts';
 import { buildSystemPrompt, readAnswer } from './prompts.ts';
+import { selectSkillsForTurn } from './skills.ts';
 
 interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -74,10 +75,12 @@ export function createProxy(deps: ProxyDeps) {
 
   async function answer(pool: KeyPool, { persona, task, personaName, messages, state }: ChatRequest, signal: AbortSignal): Promise<Result> {
     const { maxTokens, attemptTimeoutMs, totalTimeoutMs } = task === 'build' ? BUILD : TALK;
+    const activeSkills = selectSkillsForTurn({ persona, taskType: task, messages, sessionState: state });
+    deps.log(`Skills for ${task}: ${activeSkills.join(', ')}`);
     try {
       const { text, usage } = await pool.complete({
         role: ROLES[task],
-        messages: [{ role: 'system', content: buildSystemPrompt(task, personaName, state) }, ...messages],
+        messages: [{ role: 'system', content: buildSystemPrompt(task, personaName, state, activeSkills) }, ...messages],
         maxTokens,
         attemptTimeoutMs,
         signal: AbortSignal.any([signal, AbortSignal.timeout(totalTimeoutMs)]),

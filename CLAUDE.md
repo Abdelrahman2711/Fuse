@@ -9,3 +9,4 @@ You are the primary coder for the whole repo: backend, contracts, and the UI in 
 - Do not change `packages/shared` while a delegated worktree depends on it, unless that worktree then rebases.
 - Run `npm run typecheck`, `npm test`, and `npm run build` before you commit or merge.
 - After a UI change, look at the result in the real Electron window, not only in the code.
+
