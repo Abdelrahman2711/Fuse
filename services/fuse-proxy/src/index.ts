@@ -86,13 +86,14 @@ export function createProxy(deps: ProxyDeps) {
         signal: AbortSignal.any([signal, AbortSignal.timeout(totalTimeoutMs)]),
         accepts: (candidate) => readAnswer(candidate, task).reply !== '',
       });
-      const { reply, specUpdate, buildPlan } = readAnswer(text, task);
+      const { reply, specUpdate, buildPlan, quickReplies } = readAnswer(text, task);
       const spec = task === 'plan' && state ? (specUpdate ? applySpecUpdate(state.spec, specUpdate, deps.now()) : state.spec) : null;
       const goalProgress = spec && specProgress(spec);
       return {
         status: 200,
         body: {
           reply,
+          ...(quickReplies && { quickReplies }),
           persona,
           ...(goalProgress && { goalProgress }),
           ...(goalProgress?.readyToComplete && { handoffTo: 'agent' }),

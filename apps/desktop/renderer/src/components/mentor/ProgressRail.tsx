@@ -24,7 +24,7 @@ export function ProgressRail({ spec, persona, working, specDrawerId, viewSpecBut
 
   return (
     <div className="shrink-0 border-b border-line px-4 py-2.5">
-      <div className="mx-auto w-full max-w-[780px]">
+      <div className="mx-auto w-full max-w-[740px]">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <PersonaBadge persona={persona} working={working} progress={spec.lockedAt === null ? specProgress(spec) : null} />

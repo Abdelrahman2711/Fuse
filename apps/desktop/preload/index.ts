@@ -43,6 +43,7 @@ const subscribe =
 
 const api: FuseIpcApi = {
   auth: {
+    isMock: invokeAuth('isMock'),
     startOAuth: invokeAuth('startOAuth'),
     onCallback: subscribe<AuthCallback>(IPC_AUTH_CALLBACK_CHANNEL),
     getItem: invokeAuth('getItem'),

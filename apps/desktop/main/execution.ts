@@ -272,7 +272,7 @@ export function createExecution({ store, send, runner, ask }: ExecutionOptions) 
         throw error;
       });
       if (answer && answer.buildPlan === null && !startsBuild) {
-        store.addExchange(missionId, text, 'agent', answer.reply);
+        store.addExchange(missionId, text, 'agent', answer.reply, answer.quickReplies);
         return { dispatched: false, reply: answer.reply };
       }
       busy.set(missionId, 'the run ends');
@@ -347,8 +347,8 @@ export function createExecution({ store, send, runner, ask }: ExecutionOptions) 
       const { stage } = mission;
       if (stage !== 'verify' && stage !== 'ship') throw new Error(`Move the mission to ${STAGE_LABELS.verify} first.`);
       return exclusively(missionId, REPLYING, async () => {
-        const { reply } = await askAbout(mission, stage, message);
-        store.addExchange(missionId, message, 'bot', reply);
+        const { reply, quickReplies } = await askAbout(mission, stage, message);
+        store.addExchange(missionId, message, 'bot', reply, quickReplies);
       });
     },
 

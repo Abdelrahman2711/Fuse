@@ -4,6 +4,7 @@ import {
   type ProxyChatRequest,
   type ProxySessionState,
   type ProxyTaskType,
+  readQuickReplies,
   readSpecUpdate,
   type SpecUpdate,
   type TokenUsageRecord,
@@ -31,6 +32,7 @@ export interface PersonaRequest {
 
 export interface PersonaReply {
   reply: string;
+  quickReplies?: string[];
   specUpdate: SpecUpdate | null;
   /** Set when the user asked for work. */
   buildPlan: string | null;
@@ -130,6 +132,7 @@ export function createProxyClient(options: ProxyClientOptions): AskPersona {
     if (!isObject(body) || typeof body.reply !== 'string' || !body.reply.trim()) {
       throw new Error('Fuse got an answer that it cannot read. Send it again.');
     }
+    const quickReplies = readQuickReplies(body.quickReplies);
     const { reply, usage, specUpdate, buildPlan } = body;
     if (isObject(usage) && isCount(usage.inputTokens) && isCount(usage.outputTokens)) {
       options.onUsage({
@@ -141,6 +144,7 @@ export function createProxyClient(options: ProxyClientOptions): AskPersona {
     }
     return {
       reply,
+      ...(quickReplies && { quickReplies }),
       specUpdate: readSpecUpdate(specUpdate),
       buildPlan: typeof buildPlan === 'string' ? buildPlan.trim() || null : null,
     };

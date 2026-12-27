@@ -9,6 +9,7 @@ export type AuthCallback = { code: string } | { error: string };
  * The three storage methods keep its session, encrypted by the operating system.
  */
 export interface FuseAuthApi {
+  isMock(): Promise<boolean>;
   /**
    * Listens at `AUTH_CALLBACK_URL` for up to 5 minutes, and opens the provider's page in the system browser.
    * Rejects any address that is not a Supabase sign-in.

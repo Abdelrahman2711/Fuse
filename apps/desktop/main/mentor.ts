@@ -49,12 +49,12 @@ export function createMentor({ store, ask }: MentorOptions) {
     return { mission: store.getMission(missionId), ...saved, messages: store.listMentorMessages(missionId) };
   }
 
-  const turnOf = (spec: MissionSpec, text: string, reply: string): MentorTurn => ({
+  const turnOf = (spec: MissionSpec, text: string, reply: string, quickReplies?: string[]): MentorTurn => ({
     spec,
     markdown: renderMissionSpec(spec),
     messages: [
       { role: 'user', text },
-      { role: 'mentor', text: reply },
+      { role: 'mentor', text: reply, ...(quickReplies && { quickReplies }) },
     ],
   });
 
@@ -72,10 +72,10 @@ export function createMentor({ store, ask }: MentorOptions) {
     });
     turns.set(missionId, { controller, ended: asking });
     try {
-      const { reply, specUpdate } = await asking;
+      const { reply, specUpdate, quickReplies } = await asking;
       // A reply that arrives together with the cancel must not be saved.
       if (controller.signal.aborted) throw new Error('The message was cancelled.');
-      return turnOf(specUpdate ? applySpecUpdate(spec, specUpdate, Date.now()) : spec, text, reply);
+      return turnOf(specUpdate ? applySpecUpdate(spec, specUpdate, Date.now()) : spec, text, reply, quickReplies);
     } finally {
       turns.delete(missionId);
     }

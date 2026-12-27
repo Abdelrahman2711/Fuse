@@ -524,12 +524,12 @@ export function openStore(path: string) {
     },
 
     /** Records what the user said to a persona, and the answer. */
-    addExchange(missionId: string, text: string, persona: FusePersonaId, reply: string): void {
+    addExchange(missionId: string, text: string, persona: FusePersonaId, reply: string, quickReplies?: string[]): void {
       transaction(() => {
         const now = Date.now();
         db.prepare('UPDATE missions SET updated_at = ? WHERE id = ?').run(now, missionId);
         addEvent(missionId, now, { kind: 'message', text });
-        addEvent(missionId, now, { kind: 'reply', persona, text: reply });
+        addEvent(missionId, now, { kind: 'reply', persona, text: reply, ...(quickReplies && { quickReplies }) });
       });
     },
 

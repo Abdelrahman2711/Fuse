@@ -3,13 +3,16 @@ import type {
   AgentStreamEvent,
   DirectorDispatch,
   FusePersonaId,
+  FusePersonaConfig,
   LifecycleStage,
   MissionBrief,
   MissionEvent,
   MissionSession,
 } from '@fuse/shared';
 import { Blocks, Bug, FolderPlus, SquarePlus, TriangleAlert } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { STAGE_PERSONAS } from '@fuse/shared';
+import { Milestone, Reply, useFollow } from './Chat.tsx';
+import { useMemo } from 'react';
 import { splitNote } from '../lib/code.ts';
 import { MISSION_STATUS_LABELS, eventLabel, formatEventTimestamp } from '../lib/format.ts';
 import type { MissionActivity, MissionView } from '../lib/useMission.ts';
@@ -19,6 +22,7 @@ import { FuseLogo } from './FuseLogo.tsx';
 import { Markdown } from './Markdown.tsx';
 import { PathText } from './PathText.tsx';
 import { StatusDot } from './StatusDot.tsx';
+import { DemoPreview } from './DemoPreview.tsx';
 import { DiffViewer } from './execution/DiffViewer.tsx';
 import { DirectorPanel } from './execution/DirectorPanel.tsx';
 import { StreamOutputCard } from './execution/StreamOutputCard.tsx';
@@ -26,21 +30,15 @@ import { VerifyPanel } from './execution/VerifyPanel.tsx';
 import { Writing } from './personas/Writing.tsx';
 
 /** The start screen, the mission, and the command dock share one centered column. */
-export const COLUMN = 'mx-auto w-full max-w-[780px]';
+export const COLUMN = 'mx-auto w-full max-w-[740px]';
 
 function Note({ text }: { text: string }) {
   const parts = useMemo(() => splitNote(text), [text]);
   return (
-    <div className="space-y-3">
+    <div className="chat-user ml-auto max-w-[85%] space-y-3">
       {parts.map((part, index) =>
         part.kind === 'code' ? (
-          <CodeCard
-            key={index}
-            action="Code"
-            path={part.path}
-            language={part.language}
-            code={part.code}
-          />
+          <CodeCard key={index} action="Code" path={part.path} language={part.language} code={part.code} />
         ) : (
           <p key={index} className="text-base break-words whitespace-pre-wrap">
             {part.text}
@@ -74,7 +72,43 @@ function Brief({ brief: { idea, answers } }: { brief: MissionBrief }) {
 
 type PersonaName = (id: FusePersonaId) => string;
 
-function TimelineItem({ event, personaName }: { event: MissionEvent; personaName: PersonaName }) {
+interface ChatActions {
+  personaOf: (id: FusePersonaId) => FusePersonaConfig;
+  onReply?: (text: string) => void;
+}
+
+function TimelineItem({
+  event,
+  personaName,
+  personaOf,
+  onReply,
+}: ChatActions & { event: MissionEvent; personaName: PersonaName }) {
+  if (event.kind === 'stage-changed') {
+    const from = personaName(STAGE_PERSONAS[event.from]);
+    const to = personaName(STAGE_PERSONAS[event.to]);
+    return (
+      <li>
+        <Milestone
+          label={from === to ? eventLabel(event, personaName) : from + ' → ' + to}
+          detail={eventLabel(event, personaName) + ' · ' + formatEventTimestamp(event.createdAt)}
+        />
+      </li>
+    );
+  }
+  if (event.kind === 'reply')
+    return (
+      <li>
+        <Reply
+          text={event.text}
+          quickReplies={event.quickReplies}
+          persona={personaOf(event.persona)}
+          animate={!!onReply}
+          createdAt={event.createdAt}
+          onReply={onReply}
+          retry={onReply ? () => onReply('Explain your last answer another way.') : undefined}
+        />
+      </li>
+    );
   const isNote = ['message', 'reply', 'brief', 'order'].includes(event.kind);
   return (
     <li className={isNote ? 'space-y-2' : undefined}>
@@ -89,7 +123,7 @@ function TimelineItem({ event, personaName }: { event: MissionEvent; personaName
         </time>
       </div>
       {event.kind === 'message' && <Note text={event.text} />}
-      {event.kind === 'reply' && <Markdown text={event.text} />}
+
       {event.kind === 'brief' && <Brief brief={event.brief} />}
       {event.kind === 'order' && (
         <>
@@ -123,7 +157,8 @@ function buildTimeline(events: MissionEvent[], runs: AgentRun[]): TimelineEntry[
   ].sort((a, b) => a.at - b.at);
 }
 
-interface CenterCanvasProps {
+interface CenterCanvasProps extends ChatActions {
+  demo: boolean;
   mission: MissionSession | null;
   /** The finished stage to show on its own, or null for the whole mission. */
   inspectedStage: LifecycleStage | null;
@@ -148,10 +183,13 @@ interface CenterCanvasProps {
 }
 
 export function CenterCanvas({
+  demo,
   mission,
   inspectedStage,
   branch,
   personaName,
+  personaOf,
+  onReply,
   view,
   loadError,
   onRetry,
@@ -164,40 +202,21 @@ export function CenterCanvas({
   onAddWorkspace,
   onStartMission,
 }: CenterCanvasProps) {
-  const scrollerRef = useRef<HTMLElement | null>(null);
-  const contentRef = useRef<HTMLDivElement | null>(null);
-  /** True while the newest item is in view. New content then stays in view, and never moves a reader. */
-  const atEndRef = useRef(true);
   const missionId = mission?.id ?? null;
   const entries = useMemo(() => {
     const all = view ? buildTimeline(view.events, view.execution.runs) : [];
     return inspectedStage ? all.filter(({ stage }) => stage === inspectedStage) : all;
   }, [view, inspectedStage]);
   const dispatches = useMemo(
-    () => new Map<string, DirectorDispatch>(view?.events.flatMap((e) => (e.kind === 'order' ? [[e.runId, e.dispatch]] : []))),
+    () =>
+      new Map<string, DirectorDispatch>(
+        view?.events.flatMap((e) => (e.kind === 'order' ? [[e.runId, e.dispatch]] : [])),
+      ),
     [view],
   );
   const recorded = useMemo(() => Map.groupBy(view?.execution.events ?? [], ({ runId }) => runId), [view]);
 
-  // Go to the newest item when a mission opens, and when something is added to its timeline.
-  useLayoutEffect(() => {
-    atEndRef.current = true;
-    const scroller = scrollerRef.current;
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [missionId, entries.length, pendingText]);
-
-  // Text arrives, a diff opens, or the dock takes height: stay on the newest item.
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    const content = contentRef.current;
-    if (!scroller || !content) return;
-    const observer = new ResizeObserver(() => {
-      if (atEndRef.current) scroller.scrollTop = scroller.scrollHeight;
-    });
-    observer.observe(scroller);
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, [missionId]);
+  const { scrollerRef, contentRef, button } = useFollow<HTMLElement>(missionId + ':' + inspectedStage);
 
   if (mission === null) {
     const quickActions = [
@@ -235,14 +254,7 @@ export function CenterCanvas({
   const lastRunId = view?.execution.runs.at(-1)?.id;
 
   return (
-    <main
-      ref={scrollerRef}
-      aria-label="Mission"
-      onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-        atEndRef.current = scrollHeight - scrollTop - clientHeight < 24;
-      }}
-      className="zone-scroll edge-fade min-h-0 flex-1 px-4"
-    >
+    <main ref={scrollerRef} aria-label="Mission" className="zone-scroll edge-fade min-h-0 flex-1 px-4">
       <div ref={contentRef} className={COLUMN}>
         <header className="pt-8 pb-7">
           <h1 className="text-title font-bold break-words">{mission.title}</h1>
@@ -286,7 +298,16 @@ export function CenterCanvas({
           ) : (
             <ol className="space-y-5">
               {entries.map((entry) => {
-                if ('event' in entry) return <TimelineItem key={`event-${entry.event.id}`} event={entry.event} personaName={personaName} />;
+                if ('event' in entry)
+                  return (
+                    <TimelineItem
+                      key={`event-${entry.event.id}`}
+                      event={entry.event}
+                      personaName={personaName}
+                      personaOf={personaOf}
+                      onReply={entry === entries.at(-1) && !inspectedStage && !pendingText ? onReply : undefined}
+                    />
+                  );
                 const { run } = entry;
                 const dispatch = dispatches.get(run.id);
                 return (
@@ -294,8 +315,13 @@ export function CenterCanvas({
                     <StreamOutputCard
                       runnerLabel={run.runnerId === 'managed-api' ? personaName('agent') : 'Earlier engine'}
                       run={run}
-                      events={(run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS}
+                      events={
+                        (run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS
+                      }
                     />
+                    {demo && run.stage === 'build' && run.status === 'succeeded' && (
+                      <DemoPreview title={mission.title} />
+                    )}
                     {dispatch && (
                       <DirectorPanel
                         dispatch={dispatch}
@@ -316,7 +342,17 @@ export function CenterCanvas({
               <p className="text-dim">You</p>
               <Note text={pendingText} />
               <div className="pt-2">
-                <Writing name={writerName} onStop={onStopReply} />
+                <Writing
+                  phase={
+                    shownStage === 'verify'
+                      ? 'Verifying changes'
+                      : shownStage === 'ship'
+                        ? 'Preparing the handoff'
+                        : 'Working on the build'
+                  }
+                  name={writerName}
+                  onStop={onStopReply}
+                />
               </div>
             </div>
           )}
@@ -338,6 +374,7 @@ export function CenterCanvas({
         )}
         <div className="h-8" />
       </div>
+      {button}
     </main>
   );
 }

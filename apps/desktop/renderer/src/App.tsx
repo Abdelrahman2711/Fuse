@@ -12,6 +12,7 @@ import {
 } from '@fuse/shared';
 import { LucideProvider } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOutbox } from './lib/useOutbox.ts';
 import { CanvasHeader } from './components/CanvasHeader.tsx';
 import { CenterCanvas, COLUMN } from './components/CenterCanvas.tsx';
 import { CommandDock } from './components/CommandDock.tsx';
@@ -49,7 +50,7 @@ const loading = (
 export function App() {
   const [client, setClient] = useState<FuseClient | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const { state: auth, signIn, cancelSignIn, signOut } = useAuth(client?.api.auth ?? null);
+  const { state: auth, signIn, signInLocally, cancelSignIn, signOut } = useAuth(client?.api.auth ?? null);
 
   // Load real window.fuse or DEV-only dynamic mock.
   useEffect(() => {
@@ -82,6 +83,7 @@ export function App() {
       return (
         <SignIn
           state={auth}
+          onLocalSignIn={signInLocally}
           onSignIn={(provider) => void signIn(provider)}
           onCancel={cancelSignIn}
           onControlWindow={controlWindow}
@@ -92,6 +94,7 @@ export function App() {
       <CommandCenter
         client={client}
         account={auth.account}
+        demo={Boolean(signInLocally)}
         startWithIdea={auth.isNew}
         onSignOut={() => void signOut()}
         onControlWindow={controlWindow}
@@ -107,6 +110,7 @@ export function App() {
 }
 
 interface CommandCenterProps {
+  demo: boolean;
   client: FuseClient;
   account: Account;
   /** True right after a sign-in. Later starts ask for an idea only when there is no mission. */
@@ -116,7 +120,7 @@ interface CommandCenterProps {
 }
 
 /** Everything after sign-in: the idea of a new mission, and the two-pane workspace. */
-function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWindow }: CommandCenterProps) {
+function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onControlWindow }: CommandCenterProps) {
   const [mockPreset, setMockPreset] = useState<MockHardwarePreset>(client.getMockPreset?.() ?? 'intel-iris-xe');
 
   // Independent panel states so one failed call never blanks the command center.
@@ -346,6 +350,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     setIdeaOpen(true);
   }
 
+  const stage = selectedMission?.stage ?? 'plan';
+  const dock = useOutbox(drafts, selectedMission?.id ?? null, stage === 'build' ? actions.tellAgent : actions.tellBot);
   if (ideaOpen === null) return loading;
 
   // An open mission decides the workspace. Otherwise it is the one picked, or the last one used.
@@ -377,13 +383,6 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     setSelectedMissionId(null);
   }
 
-  /** The text returns to the box when no reply came. */
-  async function handleSend(missionId: string, text: string): Promise<void> {
-    drafts.change(missionId, '');
-    const send = stage === 'build' ? actions.tellAgent : actions.tellBot;
-    if (!(await send(text))) drafts.putBack(missionId, text);
-  }
-
   /** From a page. The keyboard follows into the canvas, because what had the focus is gone. */
   function handleOpenFromPage(missionId: string, text = ''): void {
     if (text) drafts.append(missionId, text);
@@ -391,7 +390,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     canvasRef.current?.focus();
   }
 
-  const stage = selectedMission?.stage ?? 'plan';
+
   const spec = mentor.session?.spec ?? null;
   // Before the build is allowed, the locked spec can be read too.
   const canInspect = (wanted: LifecycleStage, mission: MissionSession) =>
@@ -540,6 +539,10 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
                 draft={mentor.draft}
                 onChangeDraft={mentor.changeDraft}
                 onSend={mentor.send}
+                retry={mentor.retry}
+                blocked={mentor.blocked}
+                dismiss={mentor.dismiss}
+                failedText={mentor.outgoing?.text}
                 pendingText={mentor.pending}
                 busy={mentor.busy}
                 onCancel={mentor.cancel}
@@ -575,6 +578,13 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             </div>
           ) : (
             <CenterCanvas
+              demo={demo}
+              personaOf={personaOf}
+              onReply={!activity && !activeRun && !dock.draft && !dock.retry && selectedMission?.status !== 'completed'
+                ? (text) => {
+                    document.getElementById('command-dock')?.focus();
+                    void dock.send(text);
+                  } : undefined}
               mission={selectedMission}
               inspectedStage={inspectedStage}
               branch={branch}
@@ -625,22 +635,33 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             {selectedMission?.status !== 'completed' && (
               <footer className="shrink-0 px-6 pb-6">
                 <div className={COLUMN}>
+                  {dock.retry && (
+                    <div role="alert" className="flex items-center gap-2 pb-2 text-sm">
+                      <span className="truncate">Message not sent · {dock.outgoing?.text}</span>
+                      <button className="btn" disabled={!!activity || !!activeRun || answering} onClick={() => {
+                        document.getElementById('command-dock')?.focus();
+                        void dock.retry?.();
+                      }}>Retry</button>
+                      {dock.blocked && <button className="btn" onClick={dock.dismiss}>Discard failed message</button>}
+                    </div>
+                  )}
                   <CommandDock
+                    inputId="command-dock"
                     persona={selectedMission && stagePersona}
                     picker={null}
                     branch={branch}
                     hint={describeSend()}
                     submitLabel="Send"
-                    draft={selectedMission ? drafts.of(selectedMission.id) : startDraft}
+                    draft={selectedMission ? dock.draft : startDraft}
                     onChangeDraft={(text) => {
-                      if (selectedMission) drafts.change(selectedMission.id, text);
+                      if (selectedMission) dock.changeDraft(text);
                       else setStartDraft(text);
                     }}
-                    onSubmit={(text) => {
-                      if (selectedMission) void handleSend(selectedMission.id, text);
+                    onSubmit={() => {
+                      if (selectedMission) void dock.send();
                       else handleOpenIdea();
                     }}
-                    busy={activity !== null}
+                    busy={activity !== null || dock.blocked}
                     working={activeRun !== null || answering}
                     stopping={activity === 'stopping'}
                     onStop={() => {

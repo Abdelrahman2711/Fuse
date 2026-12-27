@@ -235,6 +235,7 @@ function createMockAuth(): FuseAuthApi {
   }
   const listeners = new Set<(callback: AuthCallback) => void>();
   return {
+    isMock: async () => false,
     async startOAuth() {
       await delay(2500);
       const error = 'Sample data has no accounts. Open Fuse as an app to sign in.';

@@ -114,6 +114,7 @@ export interface ProxyChatRequest {
 }
 
 export interface ProxyChatResponse {
+  quickReplies?: string[];
   /** For the user, except for `build`: there it holds the files, in the format that the message asked for. */
   reply: string;
   persona: FusePersonaId;
@@ -142,4 +143,17 @@ export interface ProxyHealth {
   status: 'ok' | 'no-keys';
   /** How many keys each provider can use now. Never the keys. */
   providers: Record<ApiProviderId, number>;
+}
+
+/** Validate both hidden notes and responses from independently deployed proxies. */
+export function readQuickReplies(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const labels = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const label = item.trim();
+    if (label && label.length <= 64 && !/[\r\n]/.test(label)) labels.add(label);
+    if (labels.size === 3) break;
+  }
+  return labels.size ? [...labels] : undefined;
 }

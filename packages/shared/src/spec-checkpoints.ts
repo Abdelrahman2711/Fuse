@@ -134,6 +134,7 @@ export function isReadyToLock(spec: MissionSpec): boolean {
 }
 
 export interface MentorMessage {
+  quickReplies?: string[];
   id: number;
   role: 'mentor' | 'user';
   text: string;

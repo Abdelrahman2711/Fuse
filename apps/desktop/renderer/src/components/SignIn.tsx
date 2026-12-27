@@ -19,13 +19,14 @@ const PROVIDERS: { id: AuthProvider; name: string; mark: string }[] = [
 ];
 
 interface SignInProps {
+  onLocalSignIn?: () => void;
   state: Extract<AuthState, { status: 'signed-out' }>;
   onSignIn: (provider: AuthProvider) => void;
   onCancel: () => void;
   onControlWindow: (action: WindowAction) => void;
 }
 
-export function SignIn({ state: { waitingFor, error }, onSignIn, onCancel, onControlWindow }: SignInProps) {
+export function SignIn({ state: { waitingFor, error }, onLocalSignIn, onSignIn, onCancel, onControlWindow }: SignInProps) {
   const waitingName = PROVIDERS.find(({ id }) => id === waitingFor)?.name;
   return (
     <FocusFrame label="Sign in" onLeave={null} onControlWindow={onControlWindow}>
@@ -34,7 +35,11 @@ export function SignIn({ state: { waitingFor, error }, onSignIn, onCancel, onCon
         <p className="mt-2 text-lead font-semibold">Fuse</p>
         <h1 className="mt-10 text-display font-bold">Sign in</h1>
         <div className="mt-6 w-full space-y-3">
-          {PROVIDERS.map(({ id, name, mark }) => (
+          {onLocalSignIn ? (
+            <button type="button" onClick={onLocalSignIn} className="btn btn-lift h-11 w-full text-base">
+              Sign in locally
+            </button>
+          ) : PROVIDERS.map(({ id, name, mark }) => (
             <button
               key={id}
               type="button"

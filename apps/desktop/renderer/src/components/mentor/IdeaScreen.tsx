@@ -44,6 +44,8 @@ export function IdeaScreen({
   const [chosenPath, setChosenPath] = useState(initialWorkspacePath);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submitting = useRef(false);
+  const input = useRef<HTMLTextAreaElement>(null);
   const cancelled = useRef(false);
 
   const workspace = workspaces.find(({ path }) => path === chosenPath) ?? workspaces[0] ?? null;
@@ -63,18 +65,26 @@ export function IdeaScreen({
     }
   }
 
-  async function start() {
-    if (!canStart) return;
+  async function start(starter?: string) {
+    if (submitting.current || starting || (!starter && !canStart)) return;
+    submitting.current = true;
+    input.current?.focus();
+    if (starter) onChangeIdea(starter);
     const path = workspace?.path ?? (await addFolder());
-    if (path === null) return;
+    if (path === null) {
+      submitting.current = false;
+      return;
+    }
     setStarting(true);
     setError(null);
     cancelled.current = false;
     try {
-      await onStart(text, path);
+      await onStart(starter ?? text, path);
     } catch (reason: unknown) {
       if (!cancelled.current) setError(formatIpcError(reason));
+      submitting.current = false;
       setStarting(false);
+      input.current?.focus();
     }
   }
 
@@ -96,6 +106,7 @@ export function IdeaScreen({
             Message {mentorName}
           </label>
           <textarea
+            ref={input}
             id="idea"
             autoFocus
             rows={3}
@@ -135,17 +146,44 @@ export function IdeaScreen({
                 Choose a folder
               </button>
             )}
-            <button
-              type="submit"
-              disabled={!canStart}
-              title="Enter to continue, Shift+Enter for a new line"
-              className="btn btn-primary ml-auto"
-            >
-              Continue
-              <ArrowRight />
-            </button>
+            {starting ? (
+              <button
+                type="button"
+                className="btn ml-auto chat-stop"
+                onClick={() => {
+                  cancelled.current = true;
+                  onCancel();
+                }}
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!canStart}
+                title="Enter to continue, Shift+Enter for a new line"
+                className="btn btn-primary ml-auto"
+              >
+                Continue
+                <ArrowRight />
+              </button>
+            )}
           </div>
         </form>
+        {!text && !starting && (
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {['Help me shape an idea', 'Plan a personal website', 'Sketch a habit tracker'].map((label, i) => (
+              <button
+                key={label}
+                className="chat-chip"
+                style={{ animationDelay: i * 50 + 'ms' }}
+                onClick={() => void start(label)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {starting && (
           <div className="mt-4">
             <Writing
@@ -163,7 +201,7 @@ export function IdeaScreen({
             className="mt-4"
           />
         )}
-        {error && <ErrorNote message={error} className="mt-4" />}
+        {error && <ErrorNote message={error} onRetry={canStart ? () => void start() : undefined} className="mt-4" />}
       </div>
     </FocusFrame>
   );

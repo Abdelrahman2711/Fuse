@@ -64,7 +64,7 @@ export type MissionEvent = MissionEventBase &
     | { kind: 'stage-changed'; from: LifecycleStage; to: LifecycleStage }
     /** From the user. */
     | { kind: 'message'; text: string }
-    | { kind: 'reply'; persona: FusePersonaId; text: string }
+    | { kind: 'reply'; persona: FusePersonaId; text: string; quickReplies?: string[] }
     | { kind: 'spec-locked' }
     | { kind: 'engine-granted'; grant: EnginePermissionGrant }
     /** An order the Director turned into the run `runId`. */

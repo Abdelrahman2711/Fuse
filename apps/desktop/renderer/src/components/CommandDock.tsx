@@ -1,6 +1,6 @@
 import { type FusePersonaConfig, MISSION_MESSAGE_MAX_LENGTH } from '@fuse/shared';
 import { ArrowUp, GitBranch, Square } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useId } from 'react';
+import { type KeyboardEvent, type ReactNode, useId, useRef } from 'react';
 import { PersonaBadge } from './personas/PersonaBadge.tsx';
 
 interface CommandDockProps {
@@ -12,6 +12,7 @@ interface CommandDockProps {
   branch: string | null;
   /** What Send does now, for example "Opens a new mission". */
   hint: string;
+  inputId?: string;
   submitLabel: 'Send' | 'Open';
   draft: string;
   onChangeDraft: (text: string) => void;
@@ -30,6 +31,7 @@ export function CommandDock({
   picker,
   branch,
   hint,
+  inputId,
   submitLabel,
   draft,
   onChangeDraft,
@@ -39,12 +41,16 @@ export function CommandDock({
   stopping,
   onStop,
 }: CommandDockProps) {
-  const textId = useId();
+  const fallbackId = useId();
+  const textId = inputId ?? fallbackId;
+  const input = useRef<HTMLTextAreaElement>(null);
   const draftLength = draft.trim().length;
   const canSend = !busy && !working && draftLength > 0 && draftLength <= MISSION_MESSAGE_MAX_LENGTH;
 
   function submit() {
-    if (canSend) onSubmit(draft.trim());
+    if (!canSend) return;
+    input.current?.focus();
+    onSubmit(draft.trim());
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -66,6 +72,7 @@ export function CommandDock({
         {persona ? `Message ${persona.customName}` : 'First message of a new mission'}
       </label>
       <textarea
+        ref={input}
         id={textId}
         rows={1}
         value={draft}

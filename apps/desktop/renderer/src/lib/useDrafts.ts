@@ -1,24 +1,18 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import type { Composer } from './useOutbox.ts';
 
 export type Drafts = ReturnType<typeof useDrafts>;
 
-/** The message in progress of each mission. The Mentor's box and the command dock share it: only one of them shows. */
+/** Home, Mentor and the command dock share the same draft and retry state per mission. */
 export function useDrafts() {
-  const [drafts, setDrafts] = useState<Record<string, string | undefined>>({});
-
-  const change = useCallback((id: string, text: string) => {
-    setDrafts((prev) => ({ ...prev, [id]: text }));
-  }, []);
-
-  /** Returns a message that got no reply, before anything typed since. */
-  const putBack = useCallback((id: string, text: string) => {
-    setDrafts((prev) => ({ ...prev, [id]: [text, prev[id]].filter(Boolean).join('\n\n') }));
-  }, []);
-
-  /** Adds text after what the user has already written. */
+  const [boxes, setBoxes] = useState<Record<string, Composer>>({});
+  const sending = useRef(new Set<string>());
   const append = useCallback((id: string, text: string) => {
-    setDrafts((prev) => ({ ...prev, [id]: [prev[id], text].filter(Boolean).join('\n\n') }));
+    setBoxes(prev => {
+      const current = prev[id];
+      const draft = [current?.draft, text].filter(Boolean).join('\n\n');
+      return { ...prev, [id]: current?.outgoing?.restored ? { draft } : { ...current, draft } };
+    });
   }, []);
-
-  return { of: (id: string | null): string => (id && drafts[id]) || '', change, putBack, append };
+  return { boxes, setBoxes, sending, append };
 }

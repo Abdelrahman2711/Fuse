@@ -14,6 +14,7 @@ import {
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
 import { createExecution } from './execution.ts';
+import { mockChat, demoRunner } from './local-mock.ts';
 import { createMentor } from './mentor.ts';
 import { readOverview } from './overview.ts';
 import { createPersonas } from './personas.ts';
@@ -36,7 +37,8 @@ export interface Services {
   shutdown(): Promise<void>;
 }
 
-export function registerIpcHandlers(store: Store, showWindow: () => void): Services {
+export async function registerIpcHandlers(store: Store, showWindow: () => void, mock: boolean): Promise<Services> {
+  const auth = await createAuthHandlers(showWindow, mock);
   let scan: Promise<HardwareProfile> | null = null;
   let scanning = false;
 
@@ -61,7 +63,8 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
 
   const ask = createProxyClient({
     // The variable of the shell wins, so that a build can be pointed at a proxy on this PC.
-    url: process.env.FUSE_PROXY_URL ?? import.meta.env.VITE_FUSE_PROXY_URL ?? '',
+    ...(mock && { fetch: mockChat }),
+    url: mock ? 'http://127.0.0.1' : process.env.FUSE_PROXY_URL ?? import.meta.env.VITE_FUSE_PROXY_URL ?? '',
     clientId: store.getClientId(),
     personaName: (id) => store.listPersonaNames().get(id) ?? DEFAULT_PERSONAS[id].defaultName,
     onUsage: store.addTokenUsage,
@@ -70,7 +73,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
   const execution = createExecution({
     store,
     ask,
-    runner: createManagedRunner(ask),
+    runner: mock ? demoRunner : createManagedRunner(ask),
     send: (event) => sendToPage(IPC_RUN_EVENT_CHANNEL, event),
   });
 
@@ -139,7 +142,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
 
   handleAll<FuseInvokeApi>(IPC_INVOKE_CHANNELS, handlers);
   handleAll<FusePersonasApi>(IPC_PERSONA_CHANNELS, createPersonas(store));
-  handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, createAuthHandlers(showWindow));
+  handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, auth);
   return {
     async shutdown() {
       await Promise.all([mentor.shutdown(), execution.shutdown()]);

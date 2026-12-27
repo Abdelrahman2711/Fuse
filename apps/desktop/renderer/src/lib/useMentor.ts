@@ -1,3 +1,4 @@
+import { useOutbox } from './useOutbox.ts';
 import type { FuseIpcApi, MentorSession, MissionSession } from '@fuse/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatIpcError } from './format.ts';
@@ -50,43 +51,37 @@ export function useMentor(
   }, [load, missionId]);
 
   const talk = (missionId && talks[missionId]) || NO_TALK;
-  const draft = drafts.of(missionId);
+
 
   /** One step at a time per mission. A message that got no reply goes back into the draft. */
-  async function act(work: (id: string) => Promise<MentorSession>, pending: string | null = null): Promise<void> {
-    if (!missionId || talk.busy) return;
+  async function act(work: (id: string) => Promise<MentorSession>, pending: string | null = null): Promise<boolean> {
+    if (!missionId || talk.busy) return false;
     const id = missionId;
     cancelled.current.delete(id);
     update(id, () => ({ busy: true, error: null, pending }));
-    if (pending !== null) drafts.change(id, '');
     try {
       const session = await work(id);
       update(id, () => ({ session, busy: false, pending: null }));
       onMission(session.mission);
+      return true;
     } catch (reason: unknown) {
       update(id, () => ({
         busy: false,
         pending: null,
         error: cancelled.current.has(id) ? null : formatIpcError(reason),
       }));
-      if (pending !== null) drafts.putBack(id, pending);
+      return false;
     }
   }
 
+  const outbox = useOutbox(drafts, missionId, text => act(id => api.sendMentorMessage({ missionId: id, text }), text));
   return {
+    ...outbox,
     ...talk,
-    draft,
     /** The missions in which the mentor is writing, open or not. */
     answeringIn: Object.keys(talks).filter((id) => talks[id] && talks[id].pending !== null),
     reload: () => {
       if (missionId) void load(missionId);
-    },
-    changeDraft: (draft: string) => {
-      if (missionId) drafts.change(missionId, draft);
-    },
-    send: () => {
-      const text = draft.trim();
-      if (text) void act((id) => api.sendMentorMessage({ missionId: id, text }), text);
     },
     cancel: () => {
       if (!missionId) return;

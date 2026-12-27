@@ -156,6 +156,7 @@ export const IPC_INVOKE_CHANNELS = {
 } as const satisfies Record<keyof FuseInvokeApi, string>;
 
 export const IPC_AUTH_CHANNELS = {
+  isMock: 'auth:isMock',
   startOAuth: 'auth:startOAuth',
   getItem: 'auth:getItem',
   setItem: 'auth:setItem',

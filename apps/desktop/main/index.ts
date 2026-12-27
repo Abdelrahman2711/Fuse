@@ -1,11 +1,21 @@
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getTelemetrySnapshot } from '@fuse/agent-core';
 import { IPC_TELEMETRY_CHANNEL } from '@fuse/shared';
 import { app, BrowserWindow, dialog } from 'electron';
+import { useLocalMock } from './local-mock.ts';
 import { openStore } from './db/index.ts';
 import { registerIpcHandlers, type Services } from './ipc.ts';
 import iconIco from '../resources/icon.ico?asset';
 import iconPng from '../resources/icon.png?asset';
+
+const mock = useLocalMock(
+  app.isPackaged,
+  process.env.FUSE_MOCK_AUTH,
+  import.meta.env.VITE_SUPABASE_URL,
+  import.meta.env.VITE_SUPABASE_ANON_KEY,
+);
+if (mock) app.setPath('userData', join(app.getPath('userData'), 'local-mock'));
 
 const TELEMETRY_INTERVAL_MS = 2000;
 const QUIT_TIMEOUT_MS = 8000;
@@ -67,8 +77,15 @@ function showWindow(): void {
 function start(): void {
   app
     .whenReady()
-    .then(() => {
-      services = registerIpcHandlers(openStore(join(app.getPath('userData'), 'fuse.db')), showWindow);
+    .then(async () => {
+      const store = openStore(join(app.getPath('userData'), 'fuse.db'));
+      if (mock) {
+        const demo = join(app.getPath('userData'), 'Demo');
+        // Repair the path even if a previous version already recorded it in SQLite.
+        await mkdir(demo, { recursive: true });
+        if (!store.listWorkspaces().length) store.addWorkspace(demo);
+      }
+      services = await registerIpcHandlers(store, showWindow, mock);
       createWindow();
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();

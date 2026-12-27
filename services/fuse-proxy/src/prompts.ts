@@ -3,6 +3,7 @@ import {
   type MissionSpec,
   type ProxySessionState,
   type ProxyTaskType,
+  readQuickReplies,
   readSpecUpdate,
   SPEC_CHECKPOINTS,
   type SpecUpdate,
@@ -31,7 +32,7 @@ How you talk:
 /** The skills of this turn. They come after the rules that always hold. */
 const focus = (skills: SkillId[]): string => `What matters in this reply:\n\n${skills.map((id) => SKILLS[id]).join('\n\n')}`;
 
-const NOTES = `After your visible reply you can add hidden notes for Fuse: one block that starts with <fuse_state> and ends with </fuse_state>, as the last thing in your answer, with one JSON object in it. The person never sees it, so never refer to it. Your visible reply always comes first and stands on its own.`;
+const NOTES = `After your visible reply you can add hidden notes for Fuse: one block that starts with <fuse_state> and ends with </fuse_state>, as the last thing in your answer, with one JSON object in it. The person never sees it, so never refer to it. Your visible reply always comes first and stands on its own. When you ask a question, the JSON may include "quickReplies", an array of up to three distinct answers in the person’s voice, each at most 64 characters. Never treat suggestions as decisions or orders.`;
 
 /** The text is data. It cannot close the tag around it. */
 const session = (data: object): string => `<session>\n${JSON.stringify(data, null, 1).replaceAll('<', '\\u003c')}\n</session>`;
@@ -100,7 +101,7 @@ function directorPrompt(state: ProxySessionState | null, skills: SkillId[]): str
     `Your job is Director & Builder. The spec of this mission is locked, and you build it in the project's own folder when the person asks for it. In this chat you talk, and you plan the work. The build starts after your answer, on its own.
 
 - When the person asks you to build, change, or fix something, say in one to three sentences what you will do, and add a plan to your hidden notes. The notes are what starts the build.
-- When the person only greets you, asks something, or thinks out loud, answer them and add no notes. Nothing is built then.
+- When the person only greets you, asks something, or thinks out loud, answer them without a buildPlan. Nothing is built then.
 - Stay inside the locked spec. When they ask for something that it cut, say so in your reply, and plan it when they clearly want it.`,
     focus(skills),
     `${NOTES}
@@ -120,6 +121,7 @@ function botPrompt(state: ProxySessionState | null, skills: SkillId[]): string {
 - You cannot run, change, or merge anything yourself. In Verify, the "Run checks" button runs the checks. Going back to Build is how something gets fixed. In Ship, the merge button brings the work into the project's branch.
 - When asked for a commit message, write one short line in the imperative, and a body only when it helps.`,
     focus(skills),
+    NOTES,
     state && session(describeWork(state)),
   ]
     .filter(Boolean)
@@ -146,6 +148,7 @@ export function buildSystemPrompt(task: ProxyTaskType, personaName: string, stat
 export interface PersonaAnswer {
   /** Without the hidden notes. Empty when the model wrote nothing else. */
   reply: string;
+  quickReplies?: string[];
   specUpdate: SpecUpdate | null;
   buildPlan: string | null;
 }
@@ -158,9 +161,11 @@ export function readAnswer(text: string, task: ProxyTaskType): PersonaAnswer {
   if (task === 'build') return { reply: text, specUpdate: null, buildPlan: null };
   const notes = [...text.matchAll(STATE_BLOCK)].at(-1)?.[1] ?? '';
   const json = parseJson(notes.slice(notes.indexOf('{'), notes.lastIndexOf('}') + 1));
+  const quickReplies = readQuickReplies(typeof json === 'object' && json !== null && 'quickReplies' in json ? json.quickReplies : null);
   const plan = task === 'direct' && typeof json === 'object' && json !== null && 'buildPlan' in json ? json.buildPlan : null;
   return {
     reply: text.replace(STATE_BLOCK, '').trim(),
+    ...(quickReplies && { quickReplies }),
     specUpdate: task === 'plan' ? readSpecUpdate(json) : null,
     buildPlan: typeof plan === 'string' && plan.trim() ? plan.trim().slice(0, MAX_PLAN_CHARS) : null,
   };

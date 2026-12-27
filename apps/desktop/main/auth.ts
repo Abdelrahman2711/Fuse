@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import type { SafeStorage } from 'electron';
 import { AUTH_CALLBACK_URL, type AuthCallback } from '@fuse/shared';
 
 const MAX_ERROR_CHARS = 200;
@@ -27,6 +28,14 @@ export interface Cipher {
   decrypt(data: Buffer): string;
 }
 
+/** The operating system's encryption, or null without one. Call it when the app is ready: it is not available before. */
+export async function systemCipher(
+  safeStorage: Pick<SafeStorage, 'isAsyncEncryptionAvailable' | 'encryptString' | 'decryptString'>,
+): Promise<Cipher | null> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) return null;
+  return { encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) };
+}
+
 /**
  * A few named secrets in one encrypted file. Without a cipher they stay in memory, so they are gone
  * after a restart, but never on disk in plain text.
@@ -39,7 +48,7 @@ export function createSecretStore(path: string, cipher: Cipher | null) {
     } catch (error) {
       // The first start has no file. One that another user or PC wrote cannot be read, so sign in again.
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-        console.warn('Could not read the saved session:', error);
+        console.warn('Could not read the saved session.');
       }
     }
   }

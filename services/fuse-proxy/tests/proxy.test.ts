@@ -521,3 +521,12 @@ test('picks a chat model with room for a mission', () => {
   assert.equal(pickChatModel({ data: [] }), null);
   assert.equal(pickChatModel('nope'), null);
 });
+
+test('chat sends only usable quick replies and keeps notes hidden', async () => {
+  for (const quickReplies of [undefined, false, [], [' A ', 'B', 'C', 'D']]) {
+    const { send } = setup(() => `Which one?<fuse_state>${JSON.stringify({ quickReplies })}</fuse_state>`);
+    const body = await (await send(hi)).json();
+    assert.equal(body.reply, 'Which one?');
+    assert.deepEqual(body.quickReplies, Array.isArray(quickReplies) && quickReplies.length ? ['A', 'B', 'C'] : undefined);
+  }
+});

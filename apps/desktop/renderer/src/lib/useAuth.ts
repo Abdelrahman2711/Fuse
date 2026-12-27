@@ -26,6 +26,8 @@ export type AuthState =
   | { status: 'signed-out'; waitingFor: AuthProvider | null; error: string | null };
 
 const { VITE_SUPABASE_URL: PROJECT_URL, VITE_SUPABASE_ANON_KEY: ANON_KEY } = import.meta.env;
+const MOCK_KEY = 'fuse-local-session';
+const localAccount: Account = { name: 'Local user', email: null, avatarUrl: null };
 const SESSION_KEY = 'fuse-auth';
 const NOT_SET_UP =
   'Sign-in is not set up. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to apps/desktop/.env, then restart Fuse.';
@@ -66,6 +68,7 @@ const explain = (error: AuthError): string =>
 
 /** Who is signed in. The session outlives a restart and also opens without a connection. */
 export function useAuth(bridge: FuseAuthApi | null) {
+  const [mock, setMock] = useState(false);
   const [state, setState] = useState<AuthState>({ status: 'loading' });
 
   /** A late or stray failure never signs anyone out. */
@@ -90,6 +93,15 @@ export function useAuth(bridge: FuseAuthApi | null) {
     };
 
     const start = async () => {
+      const local = await bridge.isMock();
+      if (!active) return;
+      setMock(local);
+      if (local) {
+        setState(localStorage.getItem(MOCK_KEY)
+          ? { status: 'signed-in', account: localAccount, isNew: false }
+          : { status: 'signed-out', waitingFor: null, error: null });
+        return;
+      }
       const stored = await bridge.getItem(SESSION_KEY);
       if (!active) return;
       const auth = getClient(bridge)?.auth;
@@ -153,11 +165,16 @@ export function useAuth(bridge: FuseAuthApi | null) {
   return {
     state,
     signIn,
+    signInLocally: mock ? () => {
+      localStorage.setItem(MOCK_KEY, '1');
+      setState({ status: 'signed-in', account: localAccount, isNew: true });
+    } : undefined,
     cancelSignIn: () => setState({ status: 'signed-out', waitingFor: null, error: null }),
     /** Signs this PC out at once, with or without a connection. */
     signOut: async () => {
       if (!bridge) return;
       setState({ status: 'signed-out', waitingFor: null, error: null });
+      if (mock) return localStorage.removeItem(MOCK_KEY);
       // Offline, the library retries a renewal for half a minute before it gets to this. Do not leave the session on disk until then.
       const ended = getClient(bridge)?.auth.signOut({ scope: 'local' });
       await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 500))]);
