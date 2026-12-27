@@ -17,6 +17,7 @@ import type {
   UpdateMissionStageInput,
   Workspace,
 } from './mission.ts';
+import type { FuseOverview } from './overview.ts';
 import type { MentorSession, SendMentorMessageInput, StartMentorInput } from './spec-checkpoints.ts';
 import type { TelemetrySnapshot } from './telemetry.ts';
 import type { TokenUsageSummary } from './token-usage.ts';
@@ -35,6 +36,8 @@ export interface FuseIpcApi {
   /** Runs a fresh scan. Can take a few seconds. */
   scanHardware(): Promise<HardwareProfile>;
   getTokenUsage(): Promise<TokenUsageSummary>;
+  /** All missions and runs, for the pages. Reads the database only: no git, no project folder. */
+  getOverview(): Promise<FuseOverview>;
 
   /** Most recently used first. */
   listWorkspaces(): Promise<Workspace[]>;
@@ -126,6 +129,7 @@ export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'personas' | 'onTelemetry'
 export const IPC_INVOKE_CHANNELS = {
   scanHardware: 'hardware:scan',
   getTokenUsage: 'usage:summary',
+  getOverview: 'overview:get',
   listWorkspaces: 'workspaces:list',
   addWorkspace: 'workspaces:add',
   deleteWorkspace: 'workspaces:delete',

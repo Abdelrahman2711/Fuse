@@ -1,11 +1,10 @@
 import type { FuseIpcApi, MentorSession, MissionSession } from '@fuse/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatIpcError } from './format.ts';
+import type { Drafts } from './useDrafts.ts';
 
 interface Talk {
   session: MentorSession | null;
-  /** The message in progress. */
-  draft: string;
   /** The message that waits for the mentor's reply, or null. */
   pending: string | null;
   busy: boolean;
@@ -13,12 +12,13 @@ interface Talk {
   error: string | null;
 }
 
-const NO_TALK: Talk = { session: null, draft: '', pending: null, busy: false, loadError: null, error: null };
+const NO_TALK: Talk = { session: null, pending: null, busy: false, loadError: null, error: null };
 
 /** The open mission's mentor conversation. Kept per mission, so a late reply lands where it belongs. */
 export function useMentor(
   api: FuseIpcApi,
   missionId: string | null,
+  drafts: Drafts,
   /** Called with the mission after every step, because the conversation moves it between stages. */
   onMission: (mission: MissionSession) => void,
 ) {
@@ -50,37 +50,42 @@ export function useMentor(
   }, [load, missionId]);
 
   const talk = (missionId && talks[missionId]) || NO_TALK;
+  const draft = drafts.of(missionId);
 
   /** One step at a time per mission. A message that got no reply goes back into the draft. */
   async function act(work: (id: string) => Promise<MentorSession>, pending: string | null = null): Promise<void> {
     if (!missionId || talk.busy) return;
     const id = missionId;
     cancelled.current.delete(id);
-    update(id, ({ draft }) => ({ busy: true, error: null, pending, draft: pending === null ? draft : '' }));
+    update(id, () => ({ busy: true, error: null, pending }));
+    if (pending !== null) drafts.change(id, '');
     try {
       const session = await work(id);
       update(id, () => ({ session, busy: false, pending: null }));
       onMission(session.mission);
     } catch (reason: unknown) {
-      update(id, ({ draft }) => ({
+      update(id, () => ({
         busy: false,
         pending: null,
-        draft: [pending, draft].filter(Boolean).join('\n\n'),
         error: cancelled.current.has(id) ? null : formatIpcError(reason),
       }));
+      if (pending !== null) drafts.putBack(id, pending);
     }
   }
 
   return {
     ...talk,
+    draft,
+    /** The missions in which the mentor is writing, open or not. */
+    answeringIn: Object.keys(talks).filter((id) => talks[id] && talks[id].pending !== null),
     reload: () => {
       if (missionId) void load(missionId);
     },
     changeDraft: (draft: string) => {
-      if (missionId) update(missionId, () => ({ draft }));
+      if (missionId) drafts.change(missionId, draft);
     },
     send: () => {
-      const text = talk.draft.trim();
+      const text = draft.trim();
       if (text) void act((id) => api.sendMentorMessage({ missionId: id, text }), text);
     },
     cancel: () => {

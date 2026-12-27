@@ -24,15 +24,19 @@ import { BuildGate } from './components/engine-gate/BuildGate.tsx';
 import { StageGate } from './components/execution/StageGate.tsx';
 import { IdeaScreen } from './components/mentor/IdeaScreen.tsx';
 import { MentorConversation } from './components/mentor/MentorConversation.tsx';
+import { HomePage, type PersonaWork } from './components/pages/HomePage.tsx';
 import { formatIpcError, missionLabel, stageState } from './lib/format.ts';
 import {
   type FuseClient,
   type MockHardwarePreset,
   loadFuseClient,
 } from './lib/fuseClient.ts';
+import { PAGES, type Page } from './lib/pages.ts';
 import { type Account, useAuth } from './lib/useAuth.ts';
+import { useDrafts } from './lib/useDrafts.ts';
 import { useMentor } from './lib/useMentor.ts';
 import { useMission } from './lib/useMission.ts';
+import { useOverview } from './lib/useOverview.ts';
 import { usePersonas } from './lib/usePersonas.ts';
 
 const loading = (
@@ -133,6 +137,9 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [usage, setUsage] = useState<TokenUsageSummary | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
+
+  const [page, setPage] = useState<Page>('home');
 
   /** Null until the first look at the missions, which decides whether Fuse opens with the idea screen. */
   const [ideaOpen, setIdeaOpen] = useState<boolean | null>(startWithIdea || null);
@@ -142,6 +149,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const [inspected, setInspected] = useState<{ missionId: string; stage: LifecycleStage } | null>(null);
 
   const settingsRef = useRef<HTMLElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
 
   const loadWorkspaces = useCallback(async (activeClient: FuseClient) => {
     setWorkspacesLoading(true);
@@ -184,9 +192,14 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   }, []);
 
   const refreshUsage = useCallback(() => {
-    client.api.getTokenUsage().then(setUsage, () => {
+    client.api.getTokenUsage().then(
+      (next) => {
+        setUsage(next);
+        setUsageError(null);
+      },
       // The last numbers stay. The next reply tries again.
-    });
+      (reason: unknown) => setUsageError(formatIpcError(reason)),
+    );
   }, [client]);
 
   /** The list and the token count follow the mission that is open. A failed refresh keeps what is shown. */
@@ -198,12 +211,14 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     },
     [client, refreshUsage],
   );
-  const { view, loadError, reload, activity, actionError, pendingText, live, actions } = useMission(
+  const { view, loadError, reload, activity, actionError, pendingText, answeringIn, live, actions } = useMission(
     client.api,
     selectedMissionId,
     handleMissionChange,
   );
-  const mentor = useMentor(client.api, selectedMissionId, handleMissionChange);
+  const drafts = useDrafts();
+  const mentor = useMentor(client.api, selectedMissionId, drafts, handleMissionChange);
+  const { overview, error: overviewError, reload: reloadOverview } = useOverview(client.api, missions);
   const { personas, personaOf, rename, resetNames } = usePersonas(client.api.personas);
   const personaName = useCallback((id: FusePersonaId) => personaOf(id).customName, [personaOf]);
 
@@ -238,11 +253,15 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     );
   }, [client]);
 
-  // The branch changes in a terminal or an editor, so read it again when the user comes back.
+  // The branch changes in a terminal or an editor, and "today" ends at midnight, so read both again when the user comes back.
   useEffect(() => {
-    window.addEventListener('focus', refreshBranches);
-    return () => window.removeEventListener('focus', refreshBranches);
-  }, [refreshBranches]);
+    const refresh = () => {
+      refreshBranches();
+      refreshUsage();
+    };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refreshBranches, refreshUsage]);
 
   const handleAddWorkspace = useCallback(async (): Promise<Workspace | null> => {
     setAddingWorkspace(true);
@@ -266,6 +285,12 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const handleOpenWorkspace = useCallback((path: string) => {
     setSelectedWorkspacePath(path);
     setSelectedMissionId(null);
+    setPage('mission');
+  }, []);
+
+  const handleOpenMission = useCallback((id: string) => {
+    setSelectedMissionId(id);
+    setPage('mission');
   }, []);
 
   const handleAddWorkspaceQuiet = useCallback(() => {
@@ -283,7 +308,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     const { mission } = await client.api.startMentor({ text, workspacePath });
     refreshUsage();
     setMissions((prev) => [mission, ...prev]);
-    setSelectedMissionId(mission.id);
+    handleOpenMission(mission.id);
     setStartDraft('');
     setIdeaOpen(false);
   }
@@ -347,7 +372,23 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
     const next = workspaces[index + 1] ?? workspaces[index - 1] ?? null;
     setWorkspaces(await client.api.deleteWorkspace(path));
     setMissions((prev) => prev.filter(({ workspacePath }) => workspacePath !== path));
-    if (path === activeWorkspace?.path) handleOpenWorkspace(next?.path ?? '');
+    if (path !== activeWorkspace?.path) return;
+    setSelectedWorkspacePath(next?.path ?? '');
+    setSelectedMissionId(null);
+  }
+
+  /** The text returns to the box when no reply came. */
+  async function handleSend(missionId: string, text: string): Promise<void> {
+    drafts.change(missionId, '');
+    const send = stage === 'build' ? actions.tellAgent : actions.tellBot;
+    if (!(await send(text))) drafts.putBack(missionId, text);
+  }
+
+  /** From a page. The keyboard follows into the canvas, because what had the focus is gone. */
+  function handleOpenFromPage(missionId: string, text = ''): void {
+    if (text) drafts.append(missionId, text);
+    handleOpenMission(missionId);
+    canvasRef.current?.focus();
   }
 
   const stage = selectedMission?.stage ?? 'plan';
@@ -371,9 +412,19 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
   const isBuilding =
     activeRun !== null ||
     Object.values(live).some((events) => !['done', 'error', undefined].includes(events.at(-1)?.type));
+  const buildingIn = new Set(
+    overview?.runs
+      .filter(({ id, status }) => status === 'running' && !['done', 'error'].includes(live[id]?.at(-1)?.type ?? ''))
+      .map(({ missionId }) => missionId),
+  );
+  const work: PersonaWork[] = missions.flatMap((mission): PersonaWork[] => {
+    if (buildingIn.has(mission.id)) return [{ persona: 'agent', mission, building: true }];
+    if (mentor.answeringIn.includes(mission.id)) return [{ persona: 'mentor', mission, building: false }];
+    if (answeringIn.includes(mission.id)) return [{ persona: STAGE_PERSONAS[mission.stage], mission, building: false }];
+    return [];
+  });
   const workingPersonas = new Set<FusePersonaId>([
-    ...(mentor.pending !== null ? (['mentor'] as const) : []),
-    ...(answering ? [stagePersona.id] : []),
+    ...work.map(({ persona }) => persona),
     ...(isBuilding ? (['agent'] as const) : []),
   ]);
 
@@ -410,6 +461,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
       <div hidden={ideaOpen} className="grid h-full grid-cols-[248px_minmax(0,1fr)]">
         <LeftRail
           systemStatus={systemStatus}
+          page={page}
+          onOpenPage={setPage}
           workspaces={workspaces}
           workspacesLoading={workspacesLoading}
           workspacesError={workspacesError}
@@ -422,8 +475,8 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
           missions={visibleMissions}
           missionsLoading={missionsLoading}
           missionsError={missionsError}
-          selectedMissionId={selectedMissionId}
-          onSelectMission={setSelectedMissionId}
+          selectedMissionId={page === 'mission' ? selectedMissionId : null}
+          onSelectMission={handleOpenMission}
           onDeleteMission={handleDeleteMission}
           onOpenNewMission={() => handleOpenIdea()}
           onRetryMissions={() => void loadMissions(client)}
@@ -433,8 +486,13 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
           onSignOut={onSignOut}
         />
 
-        <div className="my-2 mr-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-specular">
+        <div
+          ref={canvasRef}
+          tabIndex={-1}
+          className="my-2 mr-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-specular outline-none"
+        >
           <CanvasHeader
+            pageName={PAGES.find(({ id }) => id === page)?.label ?? null}
             workspace={activeWorkspace}
             mission={selectedMission}
             missionLabel={selectedMission && missionLabel(selectedMission, missions)}
@@ -451,7 +509,29 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             onControlWindow={onControlWindow}
           />
 
-          {selectedMission && spec && mentor.session && (screen === 'talk' || readsTalk) ? (
+          {page === 'home' ? (
+            <HomePage
+              missions={missions}
+              missionsLoading={missionsLoading}
+              missionsError={missionsError}
+              onRetryMissions={() => void loadMissions(client)}
+              workspaces={workspaces}
+              workspacesKnown={!workspacesLoading && (workspacesError === null || workspaces.length > 0)}
+              overview={overview}
+              overviewError={overviewError}
+              onRetryOverview={reloadOverview}
+              usage={usage}
+              usageError={usageError}
+              onRetryUsage={refreshUsage}
+              personas={personas}
+              workingPersonas={workingPersonas}
+              work={work}
+              draft={startDraft}
+              onChangeDraft={setStartDraft}
+              onStartMission={() => handleOpenIdea()}
+              onOpenMission={handleOpenFromPage}
+            />
+          ) : selectedMission && spec && mentor.session && (screen === 'talk' || readsTalk) ? (
             <div className="min-h-0 flex-1">
               <MentorConversation
                 session={mentor.session}
@@ -513,7 +593,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             />
           )}
 
-          {selectedMission && inspectedStage && (
+          {page === 'mission' && selectedMission && inspectedStage && (
             <div className="shrink-0 px-6 pt-2 pb-6">
               <section aria-label="Finished stage" className={`card flex items-center gap-2 p-2 pl-4 ${COLUMN}`}>
                 <p role="status" className="mr-auto text-dim">
@@ -527,7 +607,7 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
           )}
           {/* Hidden and not removed, so a commit message or a draft is still there afterwards. */}
           <div
-            hidden={inspectedStage !== null || screen === 'talk' || screen === 'gate'}
+            hidden={page !== 'mission' || inspectedStage !== null || screen === 'talk' || screen === 'gate'}
             className="contents"
           >
             {selectedMission && view && (
@@ -543,23 +623,33 @@ function CommandCenter({ client, account, startWithIdea, onSignOut, onControlWin
             )}
 
             {selectedMission?.status !== 'completed' && (
-              <CommandDock
-                mission={selectedMission}
-                persona={selectedMission && stagePersona}
-                branch={branch}
-                hint={describeSend()}
-                startDraft={startDraft}
-                onChangeStartDraft={setStartDraft}
-                onStartMission={() => handleOpenIdea()}
-                onSend={stage === 'build' ? actions.tellAgent : actions.tellBot}
-                busy={activity !== null}
-                working={activeRun !== null || answering}
-                stopping={activity === 'stopping'}
-                onStop={() => {
-                  if (activeRun) void actions.stop(activeRun.id);
-                  else actions.cancelReply();
-                }}
-              />
+              <footer className="shrink-0 px-6 pb-6">
+                <div className={COLUMN}>
+                  <CommandDock
+                    persona={selectedMission && stagePersona}
+                    picker={null}
+                    branch={branch}
+                    hint={describeSend()}
+                    submitLabel="Send"
+                    draft={selectedMission ? drafts.of(selectedMission.id) : startDraft}
+                    onChangeDraft={(text) => {
+                      if (selectedMission) drafts.change(selectedMission.id, text);
+                      else setStartDraft(text);
+                    }}
+                    onSubmit={(text) => {
+                      if (selectedMission) void handleSend(selectedMission.id, text);
+                      else handleOpenIdea();
+                    }}
+                    busy={activity !== null}
+                    working={activeRun !== null || answering}
+                    stopping={activity === 'stopping'}
+                    onStop={() => {
+                      if (activeRun) void actions.stop(activeRun.id);
+                      else actions.cancelReply();
+                    }}
+                  />
+                </div>
+              </footer>
             )}
           </div>
         </div>

@@ -84,6 +84,7 @@ The app sends `POST /v1/chat` with a persona, a task type, the persona's name, t
 | The spec's state and `MISSION_SPEC.md` | `packages/agent-core/src/mentor/` |
 | The Director: from an order to the build prompt | `packages/agent-core/src/director/` |
 | Token usage by persona | `packages/shared/src/token-usage.ts`, and the ledger in `apps/desktop/main/db/` |
+| What a mission needs from the user, and the data behind the pages | `packages/shared/src/overview.ts`, and `apps/desktop/main/overview.ts` |
 | Runners. The app uses `managed-runner.ts` only | `packages/agent-core/src/runners/` |
 | Worktrees, diffs, and merges | `packages/agent-core/src/git/` |
 | Checks for Verify | `packages/agent-core/src/verify.ts` |
@@ -93,6 +94,7 @@ The app sends `POST /v1/chat` with a persona, a task type, the persona's name, t
 | The page's side of the conversation | `apps/desktop/renderer/src/lib/useMentor.ts` |
 | The page's side of messages, runs, and checks | `apps/desktop/renderer/src/lib/useMission.ts` |
 | The page's side of the persona names | `apps/desktop/renderer/src/lib/usePersonas.ts` |
+| The pages about all missions, one file each, and their list | `apps/desktop/renderer/src/components/pages/`, and `lib/pages.ts` |
 | Sign-in: the callback server and the stored session | `apps/desktop/main/sign-in.ts`, `callback-server.ts`, and `auth.ts` |
 | Sign-in: the page's side | `apps/desktop/renderer/src/lib/useAuth.ts` |
 
@@ -103,6 +105,7 @@ The app sends `POST /v1/chat` with a persona, a task type, the persona's name, t
 - **Nothing is read, run, or built without a grant.** Fuse never reads a mission's folder, writes to it, or runs a command for it unless SQLite holds an `EnginePermissionGrant` for that mission, with all three permissions on. The checks are in the main process, not only in the UI. A conversation needs no grant: it sends the talk and the spec, and no files.
 - Run checks in Verify is its own permission, and needs the build grant too.
 - A build sends the project's files to the proxy and the AI services behind it. The gate says so. `isSecretFile` in `file-writer.ts` keeps `.env`, keys, and credentials out. Extend it, never bypass it.
+- The pages read SQLite only. They run no git, read no project folder, and start no build. The stored checks can therefore be out of date, so a page says "Checks passed" and never "Ready to ship". Only the mission page compares them with the files.
 - Every answer goes into the token ledger. When a provider sends no usage, the count is an estimate from the length of the text.
 - A message that gets no answer is not kept. Its text goes back into the box, with the reason and a way to retry.
 - A locked spec never changes. Build opens only after the lock and the grant. Discarding returns to Build.
@@ -128,9 +131,10 @@ The app sends `POST /v1/chat` with a persona, a task type, the persona's name, t
 
 Two panes, with no permanent right sidebar. Sign-in and "What is your idea?" come before them, each as one centered column on the bare shell (`FocusFrame.tsx`). The Mentor conversation and the build gate fill the canvas next to the rail.
 
-- **Rail:** 248px, directly on the shell. Brand header, Workspaces, Missions, Personas, and at the bottom the Settings row and the account row with Sign out.
-- **Canvas:** one raised container, inset 8px from the top, right, and bottom of the window. It holds a 56px header, a content column of at most 780px, and the command dock.
-- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once tokens were used, the telemetry pill, and the window buttons.
+- **Rail:** 248px, directly on the shell. Brand header, the pages, Workspaces, Missions, Personas, and at the bottom the Settings row and the account row with Sign out. Everything between the header and the Settings row scrolls as one.
+- **Canvas:** one raised container, inset 8px from the top, right, and bottom of the window. It holds a 56px header, a content column of at most 780px, and the command dock. A page has a column of at most 1040px instead, and its dock, if it has one, scrolls with it.
+- **Pages:** Home, Board, Team, Memory, Runs, and Usage, about the missions of all workspaces. A page is in the rail once it is built, and never as a placeholder. Fuse opens with Home. Each page has a loading, an empty, and an error state. `App.tsx` only switches between them.
+- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once tokens were used, the telemetry pill, and the window buttons. On a page, its name takes the place of the breadcrumb and the switch.
 - **Hardware drawer:** slides over the canvas from the telemetry pill. It never moves the content under it.
 - **Settings drawer:** the same drawer, with the persona names and the token usage. It opens from the Settings row and the Personas section in the rail, and from the token pill in the header.
 
@@ -176,6 +180,8 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 
 - Cobalt is reserved for the current lifecycle stage, active dots, the focused dock or idea box, and the primary button. The Fuse logo and highlighted code are the only other blue.
 - Load bars, selected rows, and keyboard focus rings are neutral.
+- Charts are neutral too: `ink`, `dim`, and `mute`, with a text label and a number for each series. A series keeps its shade: Fuse Mentor is `ink`, Fuse Agent is `dim`, and Fuse Bot is `mute`. Cobalt marks only what is active now.
+- A plain dot grid is the one background pattern, and only Board may use it.
 - Diff lines are the one place with green and red: a 10% tint behind added and removed lines, next to the + and - signs.
 - No gradients, glows, colored shadows, glass, `backdrop-blur`, or background shapes. No purple, violet, indigo, or magenta.
 - Errors use an alert icon, bright text, and a way to retry. There is no separate error color.
@@ -183,7 +189,8 @@ The standard is a native app with the finish of Linear, Arc, or an Apple pro app
 ### Type and icons
 
 - Inter for interface text. JetBrains Mono for live metrics, branch names, paths, times, and code. Both fonts ship with the app. Every number uses `tabular-nums`.
-- Sizes are 11, 12, 13, and 14px, and 22px bold with -0.02em tracking for a mission title or a question. The sign-in and idea headings are 32px bold with -0.03em. Other text is 400 or 500. The brand name is 600, and 16px on the sign-in screen.
+- Sizes are 11, 12, 13, and 14px, and 22px bold with -0.02em tracking for a mission title, a question, or a figure. The sign-in and idea headings are 32px bold with -0.03em. Other text is 400 or 500. The brand name is 600, and 16px on the sign-in screen.
+- `DotNumber` sets a number in 5 x 7 dots, in `ink` and without a glow, like a readout on the electrical panel. It is for the one or two main figures of a page, and nothing else. Smaller figures are 22px bold.
 - Sentence case, with one exception: rail section labels are uppercase, 11px, `tracking-wider`, in `mute`.
 - Icons come from `lucide-react`, 14 to 16px with a 1.5 stroke, in the color of the text beside them. No emoji, sparkles, robots, rockets, or wands, and no icon inside a tile or circle.
 

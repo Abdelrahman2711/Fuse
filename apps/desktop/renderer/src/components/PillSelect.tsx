@@ -5,12 +5,15 @@ import type { ReactNode } from 'react';
 export function PillSelect({
   label,
   icon,
+  text,
   value,
   onChange,
   children,
 }: {
   label: string;
   icon: ReactNode;
+  /** The chosen option. */
+  text: string;
   value: string;
   onChange: (value: string) => void;
   children: ReactNode;
@@ -22,10 +25,14 @@ export function PillSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="select h-7 max-w-72 truncate rounded-full pr-7 pl-6.5 leading-7"
+        className="select h-7 max-w-72 overflow-clip rounded-full pr-7 pl-6.5 leading-7 text-transparent"
       >
         {children}
       </select>
+      {/* The text inside a customizable select cannot end in an ellipsis, so it only sets the width. */}
+      <span aria-hidden="true" className="pointer-events-none absolute right-7 left-6.5 truncate">
+        {text}
+      </span>
       <ChevronDown size={12} className="pointer-events-none absolute right-2.5" />
     </span>
   );

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { MISSION_STATUS_LABELS, formatIpcError, formatRelativeTime } from '../lib/format.ts';
+import { PAGES, type Page, type PageEntry } from '../lib/pages.ts';
 import { IS_MAC } from '../lib/platform.ts';
 import type { Account } from '../lib/useAuth.ts';
 import { ErrorNote } from './ErrorNote.tsx';
@@ -234,6 +235,9 @@ function AccountRow({ account: { name, email, avatarUrl }, onSignOut }: { accoun
 interface LeftRailProps {
   systemStatus: SystemStatus;
 
+  page: Page;
+  onOpenPage: (page: PageEntry['id']) => void;
+
   workspaces: Workspace[];
   workspacesLoading: boolean;
   workspacesError: string | null;
@@ -248,6 +252,7 @@ interface LeftRailProps {
   missions: MissionSession[];
   missionsLoading: boolean;
   missionsError: string | null;
+  /** The mission on the canvas, or null. */
   selectedMissionId: string | null;
   onSelectMission: (missionId: string) => void;
   onDeleteMission: (missionId: string) => Promise<void>;
@@ -264,6 +269,8 @@ interface LeftRailProps {
 
 export function LeftRail({
   systemStatus,
+  page,
+  onOpenPage,
   workspaces,
   workspacesLoading,
   workspacesError,
@@ -287,7 +294,7 @@ export function LeftRail({
   onSignOut,
 }: LeftRailProps) {
   return (
-    <aside aria-label="Workspaces, missions, and personas" className="flex min-h-0 flex-col">
+    <aside aria-label="Pages, workspaces, missions, and personas" className="flex min-h-0 flex-col">
       {/* 72px puts the brand on the same center line as the canvas header. */}
       <header
         className={`app-drag-region flex h-18 shrink-0 items-center gap-2 pr-3.5 ${IS_MAC ? 'pl-22' : 'pl-3.5'}`}
@@ -304,6 +311,24 @@ export function LeftRail({
       </header>
 
       <div className="zone-scroll min-h-0 flex-1 space-y-6 pb-3">
+        <nav aria-label="Pages">
+          <ul className="space-y-0.5">
+            {PAGES.map(({ id, label, icon: Icon }) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  aria-current={id === page ? 'page' : undefined}
+                  onClick={() => onOpenPage(id)}
+                  className={`row ${id === page ? 'bg-raised' : ''}`}
+                >
+                  <Icon />
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
         <Section
           title="Workspaces"
           action={

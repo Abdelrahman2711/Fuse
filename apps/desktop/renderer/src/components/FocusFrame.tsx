@@ -23,7 +23,7 @@ export function FocusFrame({
         {onLeave && (
           <button type="button" onClick={onLeave} className="row w-auto pr-3">
             <ArrowLeft />
-            Back to workspace
+            Back
           </button>
         )}
         {!IS_MAC && (

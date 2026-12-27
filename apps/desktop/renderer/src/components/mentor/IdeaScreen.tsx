@@ -115,6 +115,7 @@ export function IdeaScreen({
               <PillSelect
                 label="Folder"
                 icon={<Folder size={12} className="mx-0.5" />}
+                text={workspace.name}
                 value={workspace.path}
                 onChange={(value) => {
                   if (value === ADD_FOLDER) void addFolder();

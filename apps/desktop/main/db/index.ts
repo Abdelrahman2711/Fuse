@@ -264,6 +264,20 @@ export function openStore(path: string) {
     return row as unknown as AgentRun;
   }
 
+  /** The newest build since the last discard, or null. */
+  function findBuild(missionId: string, onlySucceeded: boolean): AgentRun | null {
+    const row = db
+      .prepare(
+        `SELECT ${RUN_COLUMNS} FROM runs
+         WHERE mission_id = ? AND stage = 'build' ${onlySucceeded ? "AND status = 'succeeded'" : ''} AND started_at > coalesce(
+           (SELECT max(created_at) FROM mission_events
+            WHERE mission_id = runs.mission_id AND detail ->> 'kind' = 'discarded'), 0)
+         ORDER BY started_at DESC LIMIT 1`,
+      )
+      .get(missionId);
+    return (row as unknown as AgentRun | undefined) ?? null;
+  }
+
   /** Runs inside a transaction. */
   function setStage(missionId: string, stage: LifecycleStage, now: number): void {
     const { stage: from } = getMission(missionId);
@@ -390,6 +404,14 @@ export function openStore(path: string) {
         .prepare('SELECT id, message FROM mentor_messages WHERE mission_id = ? ORDER BY id')
         .all(missionId) as { id: number; message: string }[];
       return rows.map(({ id, message }) => ({ id, ...(JSON.parse(message) as Omit<MentorMessage, 'id'>) }));
+    },
+
+    /** Who wrote the last message of the mentor conversation, or null without one. */
+    getLastSpeaker(missionId: string): MentorMessage['role'] | null {
+      const row = db
+        .prepare("SELECT message ->> 'role' AS role FROM mentor_messages WHERE mission_id = ? ORDER BY id DESC LIMIT 1")
+        .get(missionId) as { role: MentorMessage['role'] } | undefined;
+      return row?.role ?? null;
     },
 
     lockSpec(missionId: string, spec: MissionSpec, markdown: string): void {
@@ -600,19 +622,17 @@ export function openStore(path: string) {
       return rows.map(({ event }) => JSON.parse(event) as AgentStreamEvent);
     },
 
-    /** The newest finished build since the last discard, or null. */
-    getBuild(missionId: string): AgentRun | null {
-      const row = db
-        .prepare(
-          `SELECT ${RUN_COLUMNS} FROM runs
-           WHERE mission_id = ? AND stage = 'build' AND status = 'succeeded' AND started_at > coalesce(
-             (SELECT max(created_at) FROM mission_events
-              WHERE mission_id = runs.mission_id AND detail ->> 'kind' = 'discarded'), 0)
-           ORDER BY started_at DESC LIMIT 1`,
-        )
-        .get(missionId);
-      return (row as unknown as AgentRun | undefined) ?? null;
+    /** Of all missions, newest first. */
+    listAllRuns(): AgentRun[] {
+      const rows = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs ORDER BY started_at DESC`).all();
+      return rows as unknown as AgentRun[];
     },
+
+    /** The newest finished build since the last discard, or null. */
+    getBuild: (missionId: string): AgentRun | null => findBuild(missionId, true),
+
+    /** The newest build since the last discard, however it ended, or null. */
+    getLastBuild: (missionId: string): AgentRun | null => findBuild(missionId, false),
 
     /** Runs that were active when Fuse last closed ended with it. */
     failInterruptedRuns(): void {

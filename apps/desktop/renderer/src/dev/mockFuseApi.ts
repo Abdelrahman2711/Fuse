@@ -1,6 +1,7 @@
 import {
   type AgentRun,
   type AgentStreamEvent,
+  attentionOf,
   type AuthCallback,
   DEFAULT_PERSONAS,
   FUSE_PERSONA_IDS,
@@ -17,6 +18,7 @@ import {
   type MissionExecution,
   type MissionSession,
   type MissionSpec,
+  type RunStatus,
   SPEC_CHECKPOINTS,
   STAGE_PERSONAS,
   type SpecCheckpointId,
@@ -313,6 +315,16 @@ export function createMockFuseApi(): FuseIpcApi {
       createdAt: now - 1000 * 60 * 60 * 14,
       updatedAt: now - 1000 * 60 * 120,
     },
+    {
+      id: 'm-4',
+      title: 'Print a readable error for a missing config file',
+      workspacePath: 'C:/dev/orbital-cli',
+      worktreePath: null,
+      stage: 'ship',
+      status: 'completed',
+      createdAt: now - 1000 * 60 * 60 * 24 * 6,
+      updatedAt: now - 1000 * 60 * 30,
+    },
   ];
 
   const eventsByMission = new Map<string, MissionEvent[]>([
@@ -360,6 +372,10 @@ export function createMockFuseApi(): FuseIpcApi {
       'm-3',
       [{ id: 201, missionId: 'm-3', kind: 'created', createdAt: now - 1000 * 60 * 60 * 14 }],
     ],
+    [
+      'm-4',
+      [{ id: 301, missionId: 'm-4', kind: 'created', createdAt: now - 1000 * 60 * 60 * 24 * 6 }],
+    ],
   ]);
 
   const worktreeOf = (missionId: string) => ({
@@ -373,7 +389,7 @@ export function createMockFuseApi(): FuseIpcApi {
   const talks = new Map<string, MentorMessage[]>();
   /** Missions whose reply the user has stopped. Null is the conversation without a mission. */
   const cancelledReplies = new Set<string | null>();
-  const tokens = { mentor: 0, agent: 0, bot: 0 };
+  const tokens = { mentor: 6200, agent: 18_640, bot: 1240 };
 
   /** Waits as long as a reply takes, and rejects when the user stops it. */
   async function writeReply(missionId: string | null, persona: keyof typeof tokens): Promise<void> {
@@ -434,6 +450,29 @@ export function createMockFuseApi(): FuseIpcApi {
     };
     execution.built = mission.stage === 'verify';
     if (execution.built) execution.worktree = worktreeOf(mission.id);
+  }
+
+  /** Builds from before the page was opened: the mission, how many minutes ago, and the result. */
+  const PAST_RUNS: [string, number, RunStatus][] = [
+    ['m-4', 60 * 24 * 5, 'failed'],
+    ['m-4', 60 * 24 * 5 - 30, 'succeeded'],
+    ['m-4', 60 * 24 * 3, 'cancelled'],
+    ['m-4', 60 * 24 * 3 - 10, 'succeeded'],
+    ['m-4', 60 * 24, 'succeeded'],
+    ['m-3', 150, 'succeeded'],
+    ['m-1', 12, 'failed'],
+  ];
+  for (const [missionId, minutesAgo, status] of PAST_RUNS) {
+    const startedAt = now - 1000 * 60 * minutesAgo;
+    requireMission(missionId).execution.runs.push({
+      id: `run-${startedAt}`,
+      missionId,
+      runnerId: 'managed-api',
+      stage: 'build',
+      status,
+      startedAt,
+      endedAt: startedAt + 1000 * 140,
+    });
   }
 
   function sessionOf(missionId: string): MentorSession {
@@ -544,6 +583,28 @@ export function createMockFuseApi(): FuseIpcApi {
         byPersona: { ...tokens },
         remainingBalance: null,
       };
+    },
+
+    async getOverview() {
+      await delay(80);
+      return structuredClone({
+        missions: missions.map(({ id, stage, status }) => {
+          const { spec, buildEngine, runs, built, verifyResults } = requireMission(id).execution;
+          const attention = attentionOf({
+            stage,
+            status,
+            specLocked: spec !== null && spec.lockedAt !== null,
+            readyToLock: spec !== null && isReadyToLock(spec),
+            lastSpeaker: talks.get(id)?.at(-1)?.role ?? null,
+            buildAllowed: buildEngine !== null,
+            lastRun: runs.at(-1)?.status ?? null,
+            built,
+            checks: verifyResults === null ? 'none' : verifyResults.every(({ passed }) => passed) ? 'passed' : 'failed',
+          });
+          return { missionId: id, attention };
+        }),
+        runs: [...executions.values()].flatMap(({ runs }) => runs).sort((a, b) => b.startedAt - a.startedAt),
+      });
     },
 
     async listWorkspaces() {

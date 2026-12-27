@@ -15,6 +15,7 @@ import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron
 import type { Store, StoredWorkspace } from './db/index.ts';
 import { createExecution } from './execution.ts';
 import { createMentor } from './mentor.ts';
+import { readOverview } from './overview.ts';
 import { createPersonas } from './personas.ts';
 import { createAuthHandlers } from './sign-in.ts';
 
@@ -83,6 +84,7 @@ export function registerIpcHandlers(store: Store, showWindow: () => void): Servi
   const handlers: FuseInvokeApi = {
     scanHardware: rescan,
     getTokenUsage: async () => store.getTokenUsage(),
+    getOverview: async () => readOverview(store),
     listWorkspaces,
     addWorkspace: async () => {
       const options: OpenDialogOptions = { title: 'Add workspace', properties: ['openDirectory'] };

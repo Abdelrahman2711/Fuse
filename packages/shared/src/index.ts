@@ -8,6 +8,7 @@ export * from './lifecycle.ts';
 export * from './ipc.ts';
 export * from './local-engine.ts';
 export * from './mission.ts';
+export * from './overview.ts';
 export * from './spec-checkpoints.ts';
 export * from './spec-update.ts';
 export * from './telemetry.ts';

@@ -1,4 +1,5 @@
 import {
+  type AttentionReason,
   type FusePersonaId,
   LIFECYCLE_STAGES,
   type LifecycleStage,
@@ -129,6 +130,29 @@ export const MISSION_STATUS_LABELS: Record<MissionStatus, string> = {
   completed: 'Completed',
   failed: 'Failed',
 };
+
+/** What a mission needs from the user. */
+export function attentionLabel(reason: AttentionReason, personaName: (id: FusePersonaId) => string): string {
+  switch (reason) {
+    case 'answer-mentor':
+      return `Answer ${personaName('mentor')}`;
+    case 'lock-spec':
+      return 'Lock the spec';
+    case 'allow-build':
+      return 'Allow the build';
+    case 'start-build':
+      return 'Start the build';
+    case 'build-failed':
+      return 'The build failed';
+    case 'run-checks':
+      return 'Run the checks';
+    case 'checks-failed':
+      return 'The checks failed';
+    case 'ship':
+      // Files can have changed since the checks, so this never promises that the mission can ship.
+      return 'Checks passed';
+  }
+}
 
 /** "Mission 03": the mission's place in its workspace, oldest first. */
 export function missionLabel(mission: MissionSession, missions: MissionSession[]): string {

@@ -231,6 +231,10 @@ export function useMission(
     activity: missionId ? (activities[missionId] ?? null) : null,
     actionError: missionId ? (actionErrors[missionId] ?? null) : null,
     pendingText: missionId ? (pendingTexts[missionId] ?? null) : null,
+    /** The missions in which a persona is writing or planning a build, open or not. */
+    answeringIn: Object.keys(activities).filter(
+      (id) => activities[id] === 'replying' || activities[id] === 'starting',
+    ),
     live,
     actions,
   };

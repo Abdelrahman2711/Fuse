@@ -183,6 +183,8 @@ function TelemetryPill({
 }
 
 interface CanvasHeaderProps {
+  /** The name of the page about all missions that is open, or null in a mission. */
+  pageName: string | null;
   workspace: Workspace | null;
   mission: MissionSession | null;
   missionLabel: string | null;
@@ -200,6 +202,7 @@ interface CanvasHeaderProps {
 }
 
 export function CanvasHeader({
+  pageName,
   workspace,
   mission,
   missionLabel,
@@ -217,14 +220,20 @@ export function CanvasHeader({
     <header className="app-drag-region @container h-14 shrink-0">
       {/* Equal side columns center the lifecycle. A long GPU name may push it left, but never overlaps. */}
       <div className="grid h-full grid-cols-[minmax(0,1fr)_auto_minmax(min-content,1fr)] items-center gap-4 pr-3 pl-5">
-        <Breadcrumb
-          workspace={workspace}
-          mission={mission}
-          missionLabel={missionLabel}
-          onOpenWorkspace={onOpenWorkspace}
-        />
-        <StagePill mission={mission} inspected={inspectedStage} onInspect={onInspectStage} />
-        <div className="flex items-center justify-end gap-3">
+        {pageName === null ? (
+          <>
+            <Breadcrumb
+              workspace={workspace}
+              mission={mission}
+              missionLabel={missionLabel}
+              onOpenWorkspace={onOpenWorkspace}
+            />
+            <StagePill mission={mission} inspected={inspectedStage} onInspect={onInspectStage} />
+          </>
+        ) : (
+          <h1 className="truncate font-medium">{pageName}</h1>
+        )}
+        <div className="col-start-3 flex items-center justify-end gap-3">
           {usage && <TokenUsagePill usage={usage} onOpen={onOpenUsage} />}
           <TelemetryPill telemetry={telemetry} hardware={hardware} failed={hardwareFailed} />
           {!IS_MAC && <WindowButtons onControl={onControlWindow} />}

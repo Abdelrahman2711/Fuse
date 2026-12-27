@@ -104,6 +104,7 @@ A native desktop app: an obsidian shell, one raised canvas, soft borders, and on
 ### Left rail: Mission and Fleet
 
 - Fuse logo and app status
+- The pages about all missions, with Home first
 - Workspaces, and the missions of the active workspace
 - Personas: the three names and their roles
 - Settings, and the account with Sign out
@@ -118,6 +119,28 @@ A native desktop app: an obsidian shell, one raised canvas, soft borders, and on
 - Verify and Ship: changed files, check results, and the conversation with Fuse Bot
 - Next step bar: what this stage still needs, and the button that moves on
 - Floating command dock with the persona, the current git branch, and Send or Stop
+
+### Pages: all missions at once
+
+A page fills the canvas and covers all workspaces. The header then shows its name, without the lifecycle switch. Pages show only what Fuse has on record, so they never open a project folder, run git, or start a build. Fuse opens with Home once there is a mission.
+
+| Page | Shows | Status |
+| --- | --- | --- |
+| Home | What needs the user, what is done today, who is working, and all missions | Built |
+| Runs | Every build, with its order, its prompt, and its output | Planned |
+| Usage | Tokens by day, by persona, and by mission. Never a cost | Planned |
+| Team | Which persona holds which mission | Planned |
+| Memory | Every record Fuse keeps, as a map and as bars | Planned |
+| Board | A free surface with tiles from the other pages | Planned |
+
+Home, from top to bottom:
+
+- Tokens today by persona, and the runs of the last 7 days
+- Open missions, finished missions, all runs, and workspaces
+- The command dock. It starts a new mission, or opens an open one with the text in its box, not sent
+- Needs you: the missions that wait for an answer, the lock, the permission, a build, the checks, or the merge, oldest first
+- Done today, and what each persona is doing now
+- The missions, with their personas and their progress
 
 ### Slide-over drawers
 
