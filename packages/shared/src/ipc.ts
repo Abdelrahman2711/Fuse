@@ -37,6 +37,8 @@ export interface FuseIpcApi {
   scanHardware(): Promise<HardwareProfile>;
   getTokenUsage(): Promise<TokenUsageSummary>;
   /** All missions and runs, for the pages. Reads the database only: no git, no project folder. */
+  cancelSite(id: string): Promise<void>;
+  generateSite(id: string, direction: string, context?: string): Promise<string>;
   getOverview(): Promise<FuseOverview>;
 
   /** Most recently used first. */
@@ -129,6 +131,8 @@ export type FuseInvokeApi = Omit<FuseIpcApi, 'auth' | 'personas' | 'onTelemetry'
 export const IPC_INVOKE_CHANNELS = {
   scanHardware: 'hardware:scan',
   getTokenUsage: 'usage:summary',
+  cancelSite: 'site:cancel',
+  generateSite: 'site:generate',
   getOverview: 'overview:get',
   listWorkspaces: 'workspaces:list',
   addWorkspace: 'workspaces:add',

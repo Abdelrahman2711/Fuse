@@ -1,3 +1,4 @@
+import { labels } from '../../../../demoQuestions.ts';
 import { type FusePersonaConfig, type MissionSpec, SPEC_CHECKPOINTS, specProgress } from '@fuse/shared';
 import { Check, ChevronDown, FileText } from 'lucide-react';
 import { type RefObject, useId, useState } from 'react';
@@ -36,7 +37,7 @@ export function ProgressRail({ spec, persona, working, specDrawerId, viewSpecBut
             className="btn h-7 gap-1.5 px-2.5 text-xs"
           >
             <FileText size={14} />
-            View Spec
+            View plan
           </button>
           <button
             type="button"
@@ -60,7 +61,7 @@ export function ProgressRail({ spec, persona, working, specDrawerId, viewSpecBut
               <section key={label} aria-label={label}>
                 <h3 className="mb-1.5 text-micro font-medium text-dim">{label}</h3>
                 <ul className="space-y-2 text-xs">
-                  {items.map(({ id, title }) => {
+                  {items.map(({ id }) => {
                     const { decisions, completedAt } = spec.checkpoints[id];
                     const done = completedAt !== null;
                     return (
@@ -71,7 +72,7 @@ export function ProgressRail({ spec, persona, working, specDrawerId, viewSpecBut
                           <StatusDot state="off" srLabel="Open" />
                         )}
                         <div className="min-w-0 flex-1">
-                          <p className={done ? 'text-ink' : 'text-dim'}>{title}</p>
+                          <p className={done ? 'text-ink' : 'text-dim'}>{labels[id]}</p>
                           {decisions.length > 0 && (
                             <p className="mt-0.5 truncate text-dim" title={decisions.join(' · ')}>
                               {decisions.join(' · ')}

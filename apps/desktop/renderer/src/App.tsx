@@ -1,3 +1,4 @@
+import { forgetPreviews } from './lib/previewStorage.ts';
 import {
   type FusePersonaId,
   type HardwareProfile,
@@ -366,6 +367,7 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
     const index = visibleMissions.findIndex((mission) => mission.id === id);
     const next = visibleMissions[index + 1] ?? visibleMissions[index - 1] ?? null;
     setMissions(await client.api.deleteMission(id));
+    if (demo) forgetPreviews(id);
     if (id === selectedMissionId) {
       // With no mission left here, the start screen of the same workspace follows.
       if (activeWorkspace) setSelectedWorkspacePath(activeWorkspace.path);
@@ -533,6 +535,7 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
           ) : selectedMission && spec && mentor.session && (screen === 'talk' || readsTalk) ? (
             <div className="min-h-0 flex-1">
               <MentorConversation
+                demo={demo}
                 session={mentor.session}
                 persona={personaOf('mentor')}
                 readOnlyStage={inspectedStage === 'plan' || inspectedStage === 'spec' ? inspectedStage : null}
@@ -578,6 +581,8 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
             </div>
           ) : (
             <CenterCanvas
+              cancelSite={client.api.cancelSite}
+              generateSite={client.api.generateSite}
               demo={demo}
               personaOf={personaOf}
               onReply={!activity && !activeRun && !dock.draft && !dock.retry && selectedMission?.status !== 'completed'

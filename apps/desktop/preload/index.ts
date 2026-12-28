@@ -57,6 +57,8 @@ const api: FuseIpcApi = {
   },
   scanHardware: invoke('scanHardware'),
   getTokenUsage: invoke('getTokenUsage'),
+  cancelSite: invoke('cancelSite'),
+  generateSite: invoke('generateSite'),
   getOverview: invoke('getOverview'),
   listWorkspaces: invoke('listWorkspaces'),
   addWorkspace: invoke('addWorkspace'),

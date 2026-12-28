@@ -27,6 +27,22 @@ test('existing weather demo can leave the repeated question without losing its a
   assert.match((await send('Suggest a default')).reply, /current weather/);
   assert.ok((await send('What are my options?')).quickReplies?.includes('See hourly forecast'));
   const next = await send('See hourly forecast');
-  assert.match(next.reply, /Which extra detail/);
+  assert.match(next.reply, /What else should the forecast show/);
   assert.deepEqual(next.specUpdate?.checkpoints.map((c: {decisions:string[]}) => c.decisions), [['Just me'], ['See hourly forecast']]);
+});
+
+test('questions and custom proposals wait for an explicit decision', async () => {
+  const messages = [{role:'user',content:'Task list'}, {role:'assistant',content:'Who will use it?'}];
+  async function send(content: string) {
+    messages.push({role:'user',content});
+    const result = await mockChat('http://localhost', {body: JSON.stringify({taskType:'plan',messages})});
+    const data = await result.json() as import('@fuse/shared').ProxyChatResponse;
+    messages.push({role:'assistant',content:data.reply});
+    return data;
+  }
+  for (const text of ['Why does this matter?', 'Maybe', 'My class', 'My study group']) {
+    assert.ok(!(await send(text)).specUpdate);
+  }
+  assert.deepEqual((await send('Use my answer')).specUpdate?.checkpoints,
+    [{id:'problem',decisions:['My study group'],complete:true}]);
 });

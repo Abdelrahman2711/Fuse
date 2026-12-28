@@ -1,6 +1,8 @@
+import { labels } from '../demoQuestions.ts';
 import { type AskPersona, createMissionSpec, lockMissionSpec, renderMissionSpec } from '@fuse/agent-core';
 import {
   applySpecUpdate,
+  SPEC_CHECKPOINTS,
   isStageSpecified,
   type LifecycleStage,
   type MentorSession,
@@ -75,7 +77,10 @@ export function createMentor({ store, ask }: MentorOptions) {
       const { reply, specUpdate, quickReplies } = await asking;
       // A reply that arrives together with the cancel must not be saved.
       if (controller.signal.aborted) throw new Error('The message was cancelled.');
-      return turnOf(specUpdate ? applySpecUpdate(spec, specUpdate, Date.now()) : spec, text, reply, quickReplies);
+      // A provider can return notes even for a help click. Keep the saved choices intact.
+      const help = missionId !== null && (/^(show me an example|suggest a default|what are my options|give me another answer to my previous message)[?.!]*$/i.test(text)
+        || /[?？]$/.test(text));
+      return turnOf(specUpdate && !help ? applySpecUpdate(spec, specUpdate, Date.now()) : spec, text, reply, quickReplies);
     } finally {
       turns.delete(missionId);
     }
@@ -108,6 +113,35 @@ export function createMentor({ store, ask }: MentorOptions) {
       const message = requireText(text, 'The message', MISSION_MESSAGE_MAX_LENGTH);
       const { spec, messages } = getSession(missionId);
       if (spec.lockedAt !== null) throw new Error('The spec is locked.');
+      // A user-authored correction changes only the selected decision, without a model round trip.
+      const edit = /^Update decision (\d+)\.(\d+):\s*([\s\S]*)$/.exec(message);
+      if (edit) {
+        if (turns.has(missionId)) throw new Error('Wait for the reply first.');
+        const point = SPEC_CHECKPOINTS[Number(edit[1]) - 1];
+        const index = Number(edit[2]) - 1;
+        const value = requireText(edit[3], 'The decision', 500);
+        if (!point || point.id === 'review') throw new Error('Choose an earlier decision.');
+        const state = spec.checkpoints[point.id];
+        const old = state.decisions[index];
+        if (!old || state.completedAt === null) throw new Error('Choose a confirmed decision.');
+        const replace = (item: string) => item === old ? value : item;
+        const updated = {
+          ...spec,
+          checkpoints: { ...spec.checkpoints, [point.id]: {
+            ...state, decisions: state.decisions.map((item, i) => i === index ? value : item),
+          } },
+          ...(point.id === 'scope' && { mustHaves: spec.mustHaves.map(replace), cutList: spec.cutList.map(replace) }),
+          ...(point.id === 'milestones' && { milestones: spec.milestones.map(m => ({
+            ...m, title: replace(m.title), tasks: m.tasks.map(replace),
+          })) }),
+        };
+        const previous = messages.at(-1);
+        const resume = spec.currentCheckpoint === 'review' ? 'Review the updated plan below.'
+          : previous?.text.replace(/^Updated [^\n]+\. Your other decisions are unchanged\.\n\n/, '') ?? 'Continue with your current question.';
+        const reply = 'Updated ' + labels[point.id] + '. Your other decisions are unchanged.\n\n' + resume;
+        store.saveMentorTurn(missionId, turnOf(updated, 'Change my answer for “' + labels[point.id] + '” to “' + value + '”.', reply, previous?.quickReplies), stageOf(updated));
+        return getSession(missionId);
+      }
       const history = messages.map(({ role, text: content }) => ({ role: role === 'user' ? 'user' : 'assistant', content }) as const);
       const turn = await takeTurn(missionId, spec, history, message);
       store.saveMentorTurn(missionId, turn, stageOf(turn.spec));

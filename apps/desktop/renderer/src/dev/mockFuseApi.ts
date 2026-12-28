@@ -586,6 +586,8 @@ export function createMockFuseApi(): FuseIpcApi {
       };
     },
 
+    async cancelSite() {},
+    async generateSite() { throw new Error('Open the desktop app to generate a website.'); },
     async getOverview() {
       await delay(80);
       return structuredClone({

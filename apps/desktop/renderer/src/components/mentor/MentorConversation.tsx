@@ -1,3 +1,4 @@
+import { settings, labels, why } from '../../../../demoQuestions.ts';
 import { Reply, Milestone, useFollow } from '../Chat.tsx';
 import {
   type FusePersonaConfig,
@@ -5,8 +6,10 @@ import {
   type MentorSession,
   isReadyToLock,
   specProgress,
+  SPEC_CHECKPOINTS,
+  checkpointNumber,
 } from '@fuse/shared';
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, Check, Square } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useState, useId, useRef } from 'react';
 import { ErrorNote } from '../ErrorNote.tsx';
 import { Markdown } from '../Markdown.tsx';
@@ -15,6 +18,7 @@ import { ProgressRail } from './ProgressRail.tsx';
 import { SpecDrawer } from './SpecDrawer.tsx';
 
 interface MentorConversationProps {
+  demo: boolean;
   session: MentorSession;
   persona: FusePersonaConfig;
   /** Reads the finished conversation, or the finished spec. Null while the conversation goes on. */
@@ -48,6 +52,7 @@ function UserMessage({ text }: { text: string }) {
 
 /** An open conversation. What it settles goes into the spec, until the user locks it. */
 export function MentorConversation({
+  demo,
   session,
   persona,
   readOnlyStage,
@@ -62,6 +67,8 @@ export function MentorConversation({
 }: MentorConversationProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [refining, setRefining] = useState<number | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const topic = session.spec.currentCheckpoint;
   const specDrawerId = useId();
   const drawerRef = useRef<HTMLElement | null>(null);
   const viewSpecButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -69,7 +76,7 @@ export function MentorConversation({
   const { scrollerRef, contentRef, button, jump } = useFollow<HTMLDivElement>(session.mission.id + ':' + readOnlyStage);
   const progress = specProgress(session.spec);
   const last = messages.at(-1);
-  const canSuggest = !blocked && !busy && !readOnlyStage && !draft.trim() && !error;
+  const canSuggest = !editing && !blocked && !busy && !readOnlyStage && !draft.trim() && !error;
   function suggest(value: string) {
     if (!canSuggest) return;
     jump();
@@ -80,7 +87,7 @@ export function MentorConversation({
   const readyToLock = isReadyToLock(session.spec);
   const draftLength = draft.trim().length;
   const overDraftLimit = draftLength > MISSION_MESSAGE_MAX_LENGTH;
-  const canSend = !blocked && !busy && draftLength > 0 && !overDraftLimit;
+  const canSend = !editing && !blocked && !busy && draftLength > 0 && !overDraftLimit;
 
   function submitMessage() {
     if (!canSend) return;
@@ -135,7 +142,7 @@ export function MentorConversation({
                         progress.completedCheckpoints.length +
                         ' of ' +
                         progress.totalCheckpoints +
-                        ' decisions settled. Open View Spec to review them.'
+                        ' decisions settled. Select View plan to review them.'
                       }
                     />
                   )}
@@ -143,9 +150,70 @@ export function MentorConversation({
               ),
             )
           )}
+          {!readOnlyStage && !busy && (
+            <section aria-label="Planning decisions" className="card space-y-2 p-4">
+              <h3 className="font-medium">Checkpoint {checkpointNumber(session.spec.currentCheckpoint)} of {SPEC_CHECKPOINTS.length}
+                {' · '}{readyToLock ? 'Review your plan' : labels[topic]}
+              </h3>
+              {topic !== 'review' && (
+                <details key={topic} className="text-sm">
+                  <summary className="cursor-pointer text-dim">Why does this matter?</summary>
+                  <p className="py-2">{why[topic]}</p>
+                  {demo && <div className="space-y-2">
+                    <p>Pick an example to edit before you send it.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {settings(topic, session.spec.idea).slice(1).map(option => (
+                        <button key={option} type="button" className="chat-chip" disabled={!canSuggest || !!draft}
+                          onClick={() => { onChangeDraft(option); input.current?.focus(); }}>Try {option}</button>
+                      ))}
+                    </div>
+                  </div>}
+                </details>
+              )}
+              {progress.completedCheckpoints.length > 0 && (
+                <details key={String(readyToLock)} open={readyToLock} onToggle={event => { if (!event.currentTarget.open) setEditing(null); }}>
+                  <summary className="cursor-pointer text-sm text-dim">Your decisions ({progress.completedCheckpoints.length})</summary>
+                  {SPEC_CHECKPOINTS.map(({ id }, i) => {
+                    const state = session.spec.checkpoints[id];
+                    if (state.completedAt === null) return null;
+                    return (
+                      <div key={id} className="mt-3 border-t border-line pt-2">
+                        <p className="text-sm text-dim"><Check size={14} className="inline text-blue-400" /> {i + 1}. {labels[id]}</p>
+                        {state.decisions.map((value, j) => (
+                          editing === id + j ? (
+                            <form key={j} className="flex flex-wrap gap-2 py-2" onSubmit={event => {
+                              event.preventDefault();
+                              const next = String(new FormData(event.currentTarget).get('answer')).trim();
+                              if (!next || draft || busy) return;
+                              setEditing(null);
+                              if (next !== value) onSend('Update decision ' + (i + 1) + '.' + (j + 1) + ': ' + next);
+                            }}>
+                              <input autoFocus name="answer" aria-label="Change answer" required maxLength={500}
+                                defaultValue={value} onFocus={e => e.target.select()}
+                                className="min-w-0 flex-1 rounded-lg border border-line px-3" />
+                              <button className="btn h-9" disabled={!!draft}>Save change</button>
+                              <button type="button" className="btn h-9" onClick={() => setEditing(null)}>Cancel</button>
+                            </form>
+                          ) : (
+                            <div key={j} className="flex items-center justify-between gap-3">
+                              <span className="min-w-0 break-words">{value}</span>
+                              <button className="btn h-8" type="button" aria-label={'Edit decision ' + (i + 1) + '.' + (j + 1)}
+                                disabled={!!draft || !!retry || blocked || !!editing}
+                                onClick={() => setEditing(id + j)}>Change</button>
+                            </div>
+                          )
+                        ))}
+                      </div>
+                    );
+                  })}
+                </details>
+              )}
+              {readyToLock && <p className="text-sm text-dim">11. Check your answers, then approve the plan below.</p>}
+            </section>
+          )}
           {pendingText !== null && (
             <>
-              <UserMessage text={pendingText} />
+              <UserMessage text={pendingText.replace(/^Update decision \d+\.\d+: /, 'My new answer is ')} />
               <Writing name={persona.customName} onStop={onCancel} />
             </>
           )}
@@ -171,13 +239,13 @@ export function MentorConversation({
           {readyToLock && last?.id === refining && (
             <div className="mx-auto max-w-[740px]">
               <button className="chat-chip" type="button" onClick={() => setRefining(null)}>
-                Review handoff
+                Review plan
               </button>
             </div>
           )}
           {readyToLock && last?.id !== refining && (
             <div className="chat-decision mx-auto flex w-full max-w-[740px] flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-card px-4 py-3 shadow-specular">
-              <p className="min-w-0 flex-1 text-sm text-dim">The blueprint is complete. Locking makes it read-only.</p>
+              <p className="min-w-0 flex-1 text-sm text-dim">After you approve, you can read this plan but can’t edit it.</p>
               <button
                 type="button"
                 className="btn"
@@ -187,10 +255,10 @@ export function MentorConversation({
                   document.getElementById('mentor-reply')?.focus();
                 }}
               >
-                Keep refining
+                Keep chatting
               </button>
-              <button type="button" disabled={busy || draftLength > 0} onClick={onLock} className="btn btn-primary">
-                Lock Spec &amp; Hand off to Fuse Agent
+              <button type="button" disabled={busy || !!editing || draftLength > 0} onClick={onLock} className="btn btn-primary">
+                Approve plan and continue
               </button>
             </div>
           )}
@@ -208,6 +276,7 @@ export function MentorConversation({
             <textarea
               ref={input}
               id="mentor-reply"
+              readOnly={!!editing}
               rows={1}
               autoFocus
               value={draft}

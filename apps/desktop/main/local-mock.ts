@@ -1,48 +1,10 @@
+import { settings, why } from '../demoQuestions.ts';
 import { demoKind } from '../demoKind.ts';
 import type { AgentRunner } from '@fuse/agent-core';
 import type { ProxyChatRequest, SpecCheckpointId } from '@fuse/shared';
 
 export function useLocalMock(packaged: boolean, flag?: string, url?: string, key?: string): boolean {
   return !packaged && (flag === '1' || !url?.trim() || !key?.trim());
-}
-
-type Topic = Exclude<SpecCheckpointId, 'review'>;
-const topics: Record<Topic, [string, string, string, string]> = {
-  problem: ['Who will use this app?', 'Just me', 'My team', 'Anyone'],
-  pitch: ['What should people do when they open the app?', 'Create a new item', 'Try an example', 'Open a saved item'],
-  scope: ['What else should the first version include?', 'Edit saved items', 'Search', 'Share a link'],
-  journey: ['What should people see when they come back?', 'Their last open item', 'A list of recent items', 'A blank page'],
-  brand: ['Which style do you like?', 'Simple and clean', 'Bright and playful', 'Dark and bold'],
-  stack: ['Where will people use it?', 'In a web browser', 'On a computer', 'On a phone'],
-  integrations: ['Should the app connect to any other services?', 'No other services', 'Calendar', 'Cloud storage'],
-  security: ['Who can see saved information?', 'Only the person who saved it', 'Invited teammates', 'Everyone'],
-  constraints: ['What should happen without internet?', 'Save a draft', 'Show saved items', 'Ask me to reconnect'],
-  milestones: ['What should we try first?', 'Creating an item', 'Saving changes', 'Using the app offline'],
-};
-
-const weatherTopics: Partial<typeof topics> = {
-  pitch: ['Which forecast should appear first?', 'Check current weather', 'See hourly forecast', 'View weekly outlook'],
-  scope: ['Which extra detail would you like to see?', 'Feels-like temperature', 'Wind and humidity', 'Rain alerts'],
-  journey: ['Which city should open next time?', 'My last city', 'My current location', 'A city I choose'],
-  brand: ['How should the forecast look?', 'Large numbers', 'Weather icons', 'A simple chart'],
-  integrations: ['Where should the forecast come from?', 'A weather service', 'Sample data for now', 'My own weather station'],
-  security: ['Where should the app save your favorite cities?', 'On this device only', 'In a private account', 'Don’t save them'],
-  constraints: ['What should you see when the internet goes out?', 'Last forecast with its time', 'An offline message', 'A retry button'],
-  milestones: ['What should we test first?', 'Opening the forecast', 'Changing cities', 'Checking offline weather'],
-};
-
-function settings(topic: Topic, idea: string): [string, string, string, string] {
-  if (demoKind(idea) === 'weather') {
-    if (topic === 'journey' && /dubai/i.test(idea)) {
-      return ['Which city should open next time?', 'Always Dubai', 'My last city', 'My current location'];
-    }
-    return weatherTopics[topic] ?? topics[topic];
-  }
-  if (demoKind(idea) === 'tasks') {
-    if (topic === 'pitch') return ['How should people start their list?', 'Add a task', 'Import a checklist', 'Try a sample list'];
-    if (topic === 'scope') return ['What should people be able to do with a task?', 'Set a due date', 'Assign it to someone', 'Add a reminder'];
-  }
-  return topics[topic];
 }
 
 export const demoRunner: AgentRunner = {
@@ -75,14 +37,14 @@ export const mockChat: typeof fetch = async (_url, init) => {
     usage: { inputTokens: Math.ceil(JSON.stringify(messages).length / 4), outputTokens: Math.ceil(reply.length / 4) },
   });
   if (messages.length === 1 && !spec?.idea) {
-    return answer(topics.problem[0], topics.problem.slice(1), { idea: text, title: text.slice(0, 60) });
+    return answer(settings('problem', text)[0], settings('problem', text).slice(1), { idea: text, title: text.slice(0, 60) });
   }
 
   // Older demo conversations never saved the audience or the idea.
   const legacy = !spec?.idea && messages.some(m => m.role === 'assistant' && m.content === 'What is the first thing someone should be able to do?');
   const topic = legacy ? 'pitch' : spec?.currentCheckpoint ?? 'problem';
   if (topic === 'review') {
-    return answer('The plan is ready. Open View Spec to review it before locking. The next step is a simulated build.');
+    return answer('Choose Change beside an answer, or approve your plan to try a demo build.');
   }
   const idea = spec?.idea || messages[0]?.content || '';
   const weather = demoKind(idea) === 'weather';
@@ -95,8 +57,8 @@ export const mockChat: typeof fetch = async (_url, init) => {
         return answer('For example, open the app to see the current temperature, how hot it feels and the next few hours at a glance.',
           ['Check current weather', 'Suggest a default', 'What are my options?']);
       }
-      return answer(topic === 'pitch'
-        ? `For example, someone taps “${first}”, enters a title and saves. They see the new entry immediately.`
+      return answer(topic === 'pitch' && demoKind(idea) === 'tasks'
+        ? `For example, someone taps “${first}” and types “Buy milk”.`
         : `For example, you could pick “${first}” now and try “${second}” later.`,
         [first, 'Suggest a default', 'What are my options?']);
     case 'suggest a default':
@@ -105,20 +67,36 @@ export const mockChat: typeof fetch = async (_url, init) => {
     case 'what are my options':
       return answer(`You can choose “${first}”, “${second}” or “${third}”. You can also type your own answer.`, choices);
   }
-  const checkpoints = [{ id: topic, decisions: [text], complete: true }];
+  const previous = messages.at(-2);
+  // Corrections can intervene between a proposal and its confirmation.
+  const candidate = previous?.role === 'assistant'
+    ? previous.content.match(/(?:^|\n\n)Should I save this answer\? “([\s\S]+)” You can also type a replacement\.$/)?.[1]
+    : undefined;
+  const choice = choices.find(value => value.toLowerCase() === text.toLowerCase());
+  const decision = choice || (text === 'Use my answer' ? candidate : undefined);
+  if (!decision) {
+    if (/\?|？|^(why|how|can|could|what|which|help|explain|maybe|not sure|no|skip|i don.t know|let.s adjust|use my answer)\b/i.test(text)) {
+      return answer(why[topic] + ' For a simple first version, try “' + first +
+        '”. You can choose below or describe a different approach.', choices);
+    }
+    if (text.length > 500) return answer('Can you shorten that to 500 characters so the whole decision fits?', choices);
+    return answer('Should I save this answer? “' + text + '” You can also type a replacement.',
+      ['Use my answer', 'What are my options?', 'Suggest a default']);
+  }
+  const checkpoints = [{ id: topic, decisions: [decision], complete: true }];
   const prior = legacy ? messages.filter(m => m.role === 'user')[1]?.content : undefined;
   if (prior && !/^(show me|suggest|what are my options)/i.test(prior)) {
     checkpoints.unshift({ id: 'problem', decisions: [prior], complete: true });
   }
-  const next = (Object.keys(topics) as Topic[]).find(id =>
+  const next = (Object.keys(why) as Exclude<SpecCheckpointId, 'review'>[]).find(id =>
     !checkpoints.some(c => c.id === id) && !spec?.checkpoints[id].completedAt);
   const upcoming = next && settings(next, idea);
-  const prompt = upcoming?.[0] ?? 'Your plan is ready. Review it before starting a simulated build.';
+  const prompt = upcoming?.[0] ?? 'Check your answers below. Choose Change to fix an answer before you approve the plan.';
   // Keep the generic help buttons for the initial question. Later turns offer direct answers.
   const suggestions = next === 'pitch' && !weather ? undefined : upcoming?.slice(1);
   return answer(prompt, suggestions, {
     idea, checkpoints,
-    ...(topic === 'scope' && { mustHaves: [text] }),
-    ...(topic === 'milestones' && { milestones: [{ title: text, tasks: [text] }] }),
+    ...(topic === 'scope' && { mustHaves: [decision] }),
+    ...(topic === 'milestones' && { milestones: [{ title: decision, tasks: [decision] }] }),
   });
 };

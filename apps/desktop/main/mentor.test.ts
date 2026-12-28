@@ -161,3 +161,29 @@ test('a mission from before Fuse had specs starts the conversation without a req
   assert.deepEqual([session.mission.stage, session.spec.idea, session.messages.length], ['plan', 'Old mission', 2]);
   assert.deepEqual((await mentor.getSession(id)).messages, session.messages, 'opening it again adds nothing');
 });
+
+test('revising decision two keeps later decisions and the next open question', async t => {
+  const { mentor, start, answerWith } = setup(t);
+  const { id: missionId } = (await start()).mission;
+  const five = [...settle('plan'), ...settle('spec')].slice(0, 5);
+  answerWith(async () => say('Which platform?', { checkpoints: five, mustHaves: ['Search'] }));
+  const before = await mentor.send({ missionId, text: 'Confirm those choices' });
+  const after = await mentor.send({ missionId, text: 'Update decision 2.1: Track watering' });
+  assert.deepEqual(after.spec.checkpoints.pitch.decisions, ['Track watering']);
+  assert.equal(after.spec.currentCheckpoint, before.spec.currentCheckpoint);
+  for (const { id } of SPEC_CHECKPOINTS) {
+    if (id !== 'pitch') assert.deepEqual(after.spec.checkpoints[id], before.spec.checkpoints[id]);
+  }
+  assert.match(after.messages.at(-1)!.text, /Which platform/);
+  await assert.rejects(mentor.send({ missionId, text: 'Update decision 11.1: locked' }));
+});
+
+test('a help request cannot commit a decision even if the provider returns notes', async t => {
+  const { mentor, start, answerWith } = setup(t);
+  const initial = await start();
+  answerWith(async () => say('A suggestion', { checkpoints: settle('plan'), mustHaves: ['Search'] }));
+  for (const text of ['Why choose that?', 'Suggest a default', 'Show me an example']) {
+    const session = await mentor.send({ missionId: initial.mission.id, text });
+    assert.deepEqual(session.spec, initial.spec);
+  }
+});

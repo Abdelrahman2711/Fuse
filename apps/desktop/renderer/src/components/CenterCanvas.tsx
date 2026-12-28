@@ -1,3 +1,4 @@
+import { SiteBuilder } from './SiteBuilder.tsx';
 import type {
   AgentRun,
   AgentStreamEvent,
@@ -158,6 +159,8 @@ function buildTimeline(events: MissionEvent[], runs: AgentRun[]): TimelineEntry[
 }
 
 interface CenterCanvasProps extends ChatActions {
+  cancelSite: (id: string) => Promise<void>;
+  generateSite: (id: string, direction: string, context?: string) => Promise<string>;
   demo: boolean;
   mission: MissionSession | null;
   /** The finished stage to show on its own, or null for the whole mission. */
@@ -183,6 +186,7 @@ interface CenterCanvasProps extends ChatActions {
 }
 
 export function CenterCanvas({
+  cancelSite, generateSite,
   demo,
   mission,
   inspectedStage,
@@ -319,8 +323,11 @@ export function CenterCanvas({
                         (run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS
                       }
                     />
+                    {run.stage === 'build' && run.status === 'succeeded' && (
+                      <SiteBuilder cancel={cancelSite} title={mission.title} key={run.id} id={mission.id} run={run.id} generate={generateSite} />
+                    )}
                     {demo && run.stage === 'build' && run.status === 'succeeded' && (
-                      <DemoPreview title={mission.title} />
+                      <DemoPreview missionId={mission.id} runId={run.id} title={mission.title} />
                     )}
                     {dispatch && (
                       <DirectorPanel

@@ -1,3 +1,4 @@
+import { siteOrder, parseSite, editOrder, parseEdit, validSite } from '../customSite.ts';
 import { createManagedRunner, createProxyClient, readGitBranch, scanHardware } from '@fuse/agent-core';
 import {
   DEFAULT_PERSONAS,
@@ -84,9 +85,43 @@ export async function registerIpcHandlers(store: Store, showWindow: () => void, 
 
   const listWorkspaces = () => Promise.all(store.listWorkspaces().map(withBranch));
 
+  const siteClient = createProxyClient({
+    url: process.env.FUSE_PROXY_URL ?? import.meta.env.VITE_FUSE_PROXY_URL ?? '',
+    clientId: store.getClientId(),
+    personaName: id => DEFAULT_PERSONAS[id].defaultName,
+    onUsage: store.addTokenUsage,
+  });
+  const generating = new Map<string, AbortController>();
   const handlers: FuseInvokeApi = {
     scanHardware: rescan,
     getTokenUsage: async () => store.getTokenUsage(),
+    async cancelSite(id) { generating.get(id)?.abort(); },
+    async generateSite(id, direction, context) {
+      if (typeof id !== 'string' || typeof direction !== 'string' || direction.length > 1000)
+        throw new Error('Keep the design request under 1,000 characters.');
+      const spec = store.getSpec(id)?.spec;
+      if (!spec?.lockedAt || !store.getBuild(id)) throw new Error('Finish the build first.');
+      if (generating.has(id)) throw new Error('This website is already being generated.');
+      const controller = new AbortController();
+      generating.set(id, controller);
+      try {
+        const plan = JSON.stringify({ idea: spec.idea || spec.title, decisions: spec.checkpoints });
+        if (context !== undefined && (typeof context !== 'string' || context.length > 100000))
+          throw new Error('This conversation is too long. Shorten the page before editing.');
+        const edit = context === undefined ? null : JSON.parse(context);
+        if (edit && (!validSite(edit.site) || !Array.isArray(edit.history) || !direction.trim()))
+          throw new Error('Invalid website edit.');
+        const result = await siteClient({
+          missionId: id, persona: 'agent', taskType: 'build', sessionState: null,
+          signal: controller.signal,
+          messages: [{role:'user',content:edit ? editOrder(edit.site, edit.history, direction) : siteOrder(plan, direction)}],
+        });
+        return JSON.stringify(edit ? parseEdit(edit.site, result.reply) : parseSite(result.reply));
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error('Generation stopped. Your previous draft is unchanged.');
+        throw error;
+      } finally { generating.delete(id); }
+    },
     getOverview: async () => readOverview(store),
     listWorkspaces,
     addWorkspace: async () => {
@@ -145,6 +180,7 @@ export async function registerIpcHandlers(store: Store, showWindow: () => void, 
   handleAll<FuseAuthInvokeApi>(IPC_AUTH_CHANNELS, auth);
   return {
     async shutdown() {
+      for (const controller of generating.values()) controller.abort();
       await Promise.all([mentor.shutdown(), execution.shutdown()]);
     },
   };
