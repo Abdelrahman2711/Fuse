@@ -15,6 +15,7 @@ Run these from the repo root.
 | `npm install` | Install all workspaces. Run it once in every new worktree. |
 | `npm run dev` | Start the app with hot reload. The first run downloads Electron. |
 | `npm run build` | Build main, preload, and renderer into `apps/desktop/out/` |
+| `npm run dist` | Build the Windows installer, `apps/desktop/release/Fuse-Setup.exe`. It needs `apps/desktop/.env`, and it is not signed |
 | `npm run typecheck` | Typecheck every workspace |
 | `npm test` | Run tests with Node's built-in test runner (`*.test.ts`) |
 | `npm run dev -w services/fuse-proxy` | Run the proxy on this PC, with test keys from `services/fuse-proxy/.dev.vars` |
@@ -22,6 +23,8 @@ Run these from the repo root.
 | `node scripts/upload-keys-to-cloudflare.mjs "<file>"` | Upload the key list to the proxy's secrets. Only the user does this |
 
 Fuse needs `apps/desktop/.env`. Copy `.env.example` and fill in the Supabase project URL, the public anon key, and the proxy's URL. Never put a service role key, an OAuth client secret, or a provider's API key in Fuse: everything named `VITE_*` ships inside the app. `FUSE_PROXY_URL` in the environment wins over `VITE_FUSE_PROXY_URL`, for a proxy on this PC.
+
+The installed Fuse and `npm run dev` share the same data in `%APPDATA%\Fuse`, and only one of them can be open at a time. The installed one changes only when a new installer runs.
 
 ## Folder ownership
 

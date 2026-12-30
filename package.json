@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "npm run dev -w @fuse/desktop",
     "build": "npm run build -w @fuse/desktop",
+    "dist": "npm run dist -w @fuse/desktop",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces --if-present"
   },
