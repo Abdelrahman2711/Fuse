@@ -1,4 +1,5 @@
 import {
+  type AgentRun,
   type AttentionReason,
   type FusePersonaId,
   LIFECYCLE_STAGES,
@@ -6,6 +7,7 @@ import {
   type MissionEvent,
   type MissionSession,
   type MissionStatus,
+  type RunStatus,
   STAGE_LABELS,
 } from '@fuse/shared';
 
@@ -130,6 +132,18 @@ export const MISSION_STATUS_LABELS: Record<MissionStatus, string> = {
   completed: 'Completed',
   failed: 'Failed',
 };
+
+export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
+  running: 'Running',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+/** Who did the work. Engines from before the personas are not named. */
+export function runnerLabel({ runnerId }: AgentRun, personaName: (id: FusePersonaId) => string): string {
+  return runnerId === 'managed-api' ? personaName('agent') : 'Earlier engine';
+}
 
 /** What a mission needs from the user. */
 export function attentionLabel(reason: AttentionReason, personaName: (id: FusePersonaId) => string): string {

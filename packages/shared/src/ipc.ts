@@ -5,6 +5,7 @@ import type {
   AgentStreamEvent,
   FileDiffSummary,
   MissionExecution,
+  RunRecord,
   VerifyResult,
   WorktreeInfo,
 } from './execution.ts';
@@ -17,7 +18,7 @@ import type {
   UpdateMissionStageInput,
   Workspace,
 } from './mission.ts';
-import type { FuseOverview } from './overview.ts';
+import type { DecisionRecord, FuseOverview, UsageRange, UsageRecord } from './overview.ts';
 import type { MentorSession, SendMentorMessageInput, StartMentorInput } from './spec-checkpoints.ts';
 import type { TelemetrySnapshot } from './telemetry.ts';
 import type { TokenUsageSummary } from './token-usage.ts';
@@ -36,10 +37,16 @@ export interface FuseIpcApi {
   /** Runs a fresh scan. Can take a few seconds. */
   scanHardware(): Promise<HardwareProfile>;
   getTokenUsage(): Promise<TokenUsageSummary>;
-  /** All missions and runs, for the pages. Reads the database only: no git, no project folder. */
   cancelSite(id: string): Promise<void>;
   generateSite(id: string, direction: string, context?: string): Promise<string>;
+  /** All missions and runs, for the pages. Reads the database only: no git, no project folder. */
   getOverview(): Promise<FuseOverview>;
+  /** Every settled point of every spec, newest first. Reads the database only. */
+  listDecisions(): Promise<DecisionRecord[]>;
+  /** Today and the calendar days before it, oldest first. A day without an answer has no record. */
+  getUsageHistory(days: UsageRange): Promise<UsageRecord[]>;
+  /** The order, the prompt, and the output of one run. Reads the database only. */
+  getRunRecord(runId: string): Promise<RunRecord>;
 
   /** Most recently used first. */
   listWorkspaces(): Promise<Workspace[]>;
@@ -134,6 +141,9 @@ export const IPC_INVOKE_CHANNELS = {
   cancelSite: 'site:cancel',
   generateSite: 'site:generate',
   getOverview: 'overview:get',
+  listDecisions: 'overview:decisions',
+  getUsageHistory: 'usage:history',
+  getRunRecord: 'runs:record',
   listWorkspaces: 'workspaces:list',
   addWorkspace: 'workspaces:add',
   deleteWorkspace: 'workspaces:delete',

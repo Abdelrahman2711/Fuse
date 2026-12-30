@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   API_PROVIDER_IDS,
+  FUSE_SKILLS,
   type MissionSpec,
   type ProxyChatRequest,
   type ProxySessionState,
@@ -528,5 +529,15 @@ test('chat sends only usable quick replies and keeps notes hidden', async () => 
     const body = await (await send(hi)).json();
     assert.equal(body.reply, 'Which one?');
     assert.deepEqual(body.quickReplies, Array.isArray(quickReplies) && quickReplies.length ? ['A', 'B', 'C'] : undefined);
+  }
+});
+
+test('the skills on the pages are the skills of the proxy, under the persona that uses them', () => {
+  assert.deepEqual(Object.keys(SKILLS).sort(), FUSE_SKILLS.map(({ id }) => id).sort());
+  const turn = { messages: [{ role: 'user' as const, content: 'Fix the button on this page' }], sessionState: null };
+  for (const [persona, taskType] of [['mentor', 'plan'], ['agent', 'direct'], ['agent', 'build'], ['bot', 'verify'], ['bot', 'ship']] as const) {
+    for (const id of selectSkillsForTurn({ persona, taskType, ...turn })) {
+      assert.equal(FUSE_SKILLS.find((skill) => skill.id === id)?.persona, persona);
+    }
   }
 });

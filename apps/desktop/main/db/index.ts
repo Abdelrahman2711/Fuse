@@ -2,28 +2,34 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { WorktreeRecord } from '@fuse/agent-core';
-import type {
-  AgentRun,
-  AgentRunnerId,
-  AgentStreamEvent,
-  BuildEngine,
-  DirectorDispatch,
-  EngineConfig,
-  EnginePermissionGrant,
-  EnginePermissions,
-  FusePersonaId,
-  HardwareProfile,
-  LifecycleStage,
-  MentorMessage,
-  MissionBrief,
-  MissionEvent,
-  MissionSession,
-  MissionSpec,
-  TokenUsageRecord,
-  TokenUsageSummary,
-  UpdateMissionStageInput,
-  VerifyResult,
-  Workspace,
+import {
+  type AgentRun,
+  type AgentRunnerId,
+  type AgentStreamEvent,
+  type BuildEngine,
+  type DecisionRecord,
+  type DirectorDispatch,
+  type EngineConfig,
+  type EnginePermissionGrant,
+  type EnginePermissions,
+  type FusePersonaId,
+  type HardwareProfile,
+  type LifecycleStage,
+  type MentorMessage,
+  type MissionBrief,
+  type MissionEvent,
+  type MissionSession,
+  type MissionSpec,
+  recentDays,
+  type RunRecord,
+  SPEC_CHECKPOINTS,
+  type TokenUsageRecord,
+  type TokenUsageSummary,
+  type UpdateMissionStageInput,
+  type UsageRange,
+  type UsageRecord,
+  type VerifyResult,
+  type Workspace,
 } from '@fuse/shared';
 
 /** The branch changes outside Fuse, so it is read when asked for and never stored. */
@@ -628,6 +634,22 @@ export function openStore(path: string) {
       return rows as unknown as AgentRun[];
     },
 
+    /** The order and the output of one run. */
+    getRunRecord(runId: string): RunRecord {
+      const { missionId } = getRun(runId);
+      const order = db
+        .prepare(
+          `SELECT detail FROM mission_events
+           WHERE mission_id = ? AND detail ->> 'kind' = 'order' AND detail ->> 'runId' = ?`,
+        )
+        .get(missionId, runId) as { detail: string } | undefined;
+      const events = db.prepare('SELECT event FROM run_events WHERE run_id = ? ORDER BY id').all(runId) as { event: string }[];
+      return {
+        dispatch: order ? (JSON.parse(order.detail) as { dispatch: DirectorDispatch }).dispatch : null,
+        events: events.map(({ event }) => JSON.parse(event) as AgentStreamEvent),
+      };
+    },
+
     /** The newest finished build since the last discard, or null. */
     getBuild: (missionId: string): AgentRun | null => findBuild(missionId, true),
 
@@ -667,6 +689,20 @@ export function openStore(path: string) {
       ).run(missionId, verifiedAt, tree, JSON.stringify(results));
     },
 
+    /** Every settled point of every spec, newest first. The lock itself decides nothing, so it is left out. */
+    listDecisions(): DecisionRecord[] {
+      const rows = db.prepare('SELECT spec FROM mission_specs').all() as { spec: string }[];
+      return rows
+        .flatMap(({ spec }) => {
+          const { missionId, checkpoints } = JSON.parse(spec) as MissionSpec;
+          return SPEC_CHECKPOINTS.flatMap(({ id }) => {
+            const { decisions, completedAt } = checkpoints[id];
+            return completedAt === null || id === 'review' ? [] : [{ missionId, checkpointId: id, decisions, completedAt }];
+          });
+        })
+        .sort((a, b) => b.completedAt - a.completedAt);
+    },
+
     /** A random id of this installation, for the rate limit of the cloud proxy. */
     getClientId: (): string => String(db.prepare("SELECT value FROM settings WHERE key = 'client-id'").get()?.value),
 
@@ -701,6 +737,38 @@ export function openStore(path: string) {
         byPersona,
         remainingBalance: null,
       };
+    },
+
+    /** The last `days` calendar days, today included, oldest first. By day, persona, and mission. */
+    getUsageHistory(days: UsageRange): UsageRecord[] {
+      const starts = recentDays(days, Date.now());
+      const answers = db
+        .prepare(
+          `SELECT created_at AS at, persona, mission_id AS missionId, input_tokens AS input, output_tokens AS output
+           FROM token_usage_ledger WHERE created_at >= ? ORDER BY created_at`,
+        )
+        .iterate(starts[0] ?? 0);
+      const records = new Map<string, UsageRecord>();
+      let index = 0;
+      for (const row of answers) {
+        const { at, persona, missionId, input, output } = row as unknown as {
+          at: number;
+          persona: FusePersonaId;
+          missionId: string | null;
+          input: number;
+          output: number;
+        };
+        // The last entry is tomorrow. A clock that was set back can leave answers after it, and they count for today.
+        while (index < days - 1 && at >= (starts[index + 1] ?? Infinity)) index++;
+        const day = starts[index] ?? 0;
+        const key = `${day} ${persona} ${missionId}`;
+        const record = records.get(key) ?? { day, persona, missionId, answers: 0, inputTokens: 0, outputTokens: 0 };
+        record.answers += 1;
+        record.inputTokens += input;
+        record.outputTokens += output;
+        records.set(key, record);
+      }
+      return [...records.values()];
     },
 
     /** By persona. Only those that the user renamed. */

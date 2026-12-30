@@ -1,5 +1,7 @@
 import type { AgentRun, RunStatus } from './execution.ts';
+import type { FusePersonaId } from './fuse-network.ts';
 import type { LifecycleStage, MissionStatus } from './mission.ts';
+import type { SpecCheckpointId } from './spec-checkpoints.ts';
 
 /** What a mission waits for the user to do. */
 export type AttentionReason =
@@ -61,6 +63,33 @@ export interface FuseOverview {
   missions: MissionOverview[];
   /** Of all missions, newest first. */
   runs: AgentRun[];
+}
+
+/** One settled point of a mission's spec. */
+export interface DecisionRecord {
+  missionId: string;
+  checkpointId: SpecCheckpointId;
+  /** What the user decided, one short statement each. */
+  decisions: string[];
+  /** Epoch milliseconds. */
+  completedAt: number;
+}
+
+/** How many calendar days the usage can go back. */
+export const USAGE_RANGES = [7, 30, 90] as const;
+export type UsageRange = (typeof USAGE_RANGES)[number];
+
+/** What one persona used in one mission on one day. */
+export interface UsageRecord {
+  /** The first moment of the calendar day in local time, as in `recentDays`. */
+  day: number;
+  persona: FusePersonaId;
+  /** Null once the mission is deleted, and for an answer outside a mission. */
+  missionId: string | null;
+  answers: number;
+  /** Some counts are estimates, from the length of the text. */
+  inputTokens: number;
+  outputTokens: number;
 }
 
 /**

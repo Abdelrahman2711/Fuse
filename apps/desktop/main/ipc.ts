@@ -11,6 +11,7 @@ import {
   IPC_PERSONA_CHANNELS,
   IPC_RUN_EVENT_CHANNEL,
   LIFECYCLE_STAGES,
+  USAGE_RANGES,
 } from '@fuse/shared';
 import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import type { Store, StoredWorkspace } from './db/index.ts';
@@ -123,6 +124,12 @@ export async function registerIpcHandlers(store: Store, showWindow: () => void, 
       } finally { generating.delete(id); }
     },
     getOverview: async () => readOverview(store),
+    getRunRecord: async (runId) => store.getRunRecord(runId),
+    listDecisions: async () => store.listDecisions(),
+    async getUsageHistory(days) {
+      if (!USAGE_RANGES.includes(days)) throw new Error('That range is not available.');
+      return store.getUsageHistory(days);
+    },
     listWorkspaces,
     addWorkspace: async () => {
       const options: OpenDialogOptions = { title: 'Add workspace', properties: ['openDirectory'] };

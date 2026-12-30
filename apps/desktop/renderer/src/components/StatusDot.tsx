@@ -1,7 +1,7 @@
 export type DotState = 'active' | 'on' | 'off';
 
 const DOT_CLASSES: Record<DotState, string> = {
-  active: 'bg-cobalt',
+  active: 'bg-accent',
   on: 'bg-dim',
   off: 'border border-mute',
 };

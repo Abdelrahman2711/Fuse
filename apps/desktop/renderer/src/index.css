@@ -2,22 +2,28 @@
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/jetbrains-mono';
 
-/* Locked Obsidian & Cobalt tokens. Source of truth: AGENTS.md. */
+/* The FounderOS look. Source of truth: AGENTS.md. */
 @theme {
-  --color-shell: #050507;
-  --color-canvas: #0c0e12;
-  --color-card: #11141b;
-  --color-raised: #12151c;
-  --color-well: #080a0e;
-  --color-line: rgb(255 255 255 / 0.07);
-  --color-line-strong: rgb(255 255 255 / 0.12);
-  --color-hover: rgb(255 255 255 / 0.04);
-  --color-ink: #f4f5f7;
-  --color-dim: #9ca3af;
-  --color-mute: #6b7280;
-  --color-cobalt: #2563eb;
-  --color-cobalt-hover: #3b82f6;
-  --color-cobalt-soft: #60a5fa;
+  --color-shell: #121318;
+  --color-shell-lit: #1a1e29;
+  --color-card: #181a21;
+  --color-raised: #1f222b;
+  --color-well: #101116;
+  --color-line: rgb(255 255 255 / 0.09);
+  --color-line-strong: rgb(255 255 255 / 0.2);
+  --color-hover: rgb(255 255 255 / 0.06);
+  --color-ink: #f2f4f8;
+  --color-dim: #a9b0bf;
+  --color-mute: #8790a2;
+  --color-accent: #9cc3ff;
+  --color-accent-deep: #5f86c4;
+  --color-ok: #6fd08c;
+  --color-warn: #f2a74b;
+  --color-bad: #f28b82;
+  /* One color per persona, on every page and in every chart. */
+  --color-mentor: #d28e05;
+  --color-agent: #199e70;
+  --color-bot: #3987e5;
 
   --text-micro: 11px;
   --text-micro--line-height: 16px;
@@ -30,15 +36,15 @@
   --text-lead: 16px;
   --text-lead--line-height: 24px;
   --text-lead--letter-spacing: -0.02em;
-  --text-title: 22px;
-  --text-title--line-height: 28px;
+  --text-title: 26px;
+  --text-title--line-height: 32px;
   --text-title--letter-spacing: -0.02em;
-  --text-display: 32px;
-  --text-display--line-height: 40px;
-  --text-display--letter-spacing: -0.03em;
+  --text-display: 30px;
+  --text-display--line-height: 36px;
+  --text-display--letter-spacing: -0.02em;
 
-  --shadow-specular: inset 0 1px 0 rgb(255 255 255 / 0.05);
-  --shadow-float: 0 12px 32px rgb(0 0 0 / 0.4);
+  --shadow-specular: inset 0 1px 0 var(--color-line);
+  --shadow-float: 0 18px 44px -18px rgb(0 0 0 / 0.7);
 
   --default-transition-duration: 120ms;
   --default-transition-timing-function: ease-out;
@@ -60,6 +66,7 @@
 
   body {
     @apply overflow-hidden bg-shell font-sans text-sm text-ink tabular-nums antialiased;
+    background-image: linear-gradient(160deg, var(--color-shell-lit), var(--color-shell) 45%);
   }
 
   /* Code reads as typed: three equals signs stay three characters. */
@@ -73,10 +80,9 @@
     cursor: pointer;
   }
 
-  /* Cobalt is reserved, so keyboard focus is white. Only the command dock focuses in cobalt. */
   :focus-visible {
-    outline: 2px solid rgb(255 255 255 / 0.6);
-    outline-offset: 1px;
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
 
   dialog::backdrop {
@@ -86,12 +92,17 @@
 
 @layer components {
   .card {
-    @apply rounded-xl border border-line bg-card;
+    @apply rounded-[20px] border border-line bg-card shadow-specular;
+    background-image: linear-gradient(
+      155deg,
+      transparent 55%,
+      color-mix(in srgb, var(--color-card) 90%, var(--color-accent))
+    );
   }
 
   /* A row in the navigation rail. */
   .row {
-    @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-dim transition-colors;
+    @apply flex h-8 w-full items-center gap-2 rounded-[10px] border border-transparent px-2 text-left text-dim transition-colors;
   }
 
   .row:where(button):hover {
@@ -99,7 +110,16 @@
   }
 
   .row[aria-current] {
-    @apply text-ink;
+    @apply bg-raised text-ink;
+  }
+
+  /* The page or the mission that fills the canvas. */
+  .row[aria-current='page'] {
+    @apply border-accent-deep;
+  }
+
+  .row[aria-current='page'] svg {
+    @apply text-accent;
   }
 
   /* The dark, sunken capsule behind the lifecycle, the telemetry, and metadata. */
@@ -112,7 +132,7 @@
   }
 
   .btn {
-    @apply inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-line bg-card px-3 font-medium whitespace-nowrap text-ink;
+    @apply inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-raised px-3.5 font-medium whitespace-nowrap text-ink;
     transition-property: background-color, border-color, transform;
     transition-duration: var(--default-transition-duration);
     transition-timing-function: var(--default-transition-timing-function);
@@ -120,7 +140,7 @@
 
   .btn:hover:not(:disabled) {
     @apply border-line-strong;
-    background-color: color-mix(in srgb, var(--color-card), white 3%);
+    background-color: color-mix(in srgb, var(--color-raised), white 3%);
   }
 
   .btn:active:not(:disabled) {
@@ -132,11 +152,11 @@
   }
 
   .btn-primary {
-    @apply border-transparent bg-cobalt text-white;
+    @apply border-transparent bg-ink text-shell;
   }
 
   .btn-primary:hover:not(:disabled) {
-    @apply border-transparent bg-cobalt-hover;
+    @apply border-transparent bg-white;
   }
 
   /* For the few large buttons on a screen of their own. */
@@ -163,8 +183,8 @@
   }
 
   .option:has(:focus-visible) {
-    outline: 2px solid rgb(255 255 255 / 0.6);
-    outline-offset: 1px;
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
 
   .option-mark {
@@ -193,18 +213,18 @@
   }
 
   .field {
-    @apply h-9 w-full rounded-lg border border-line bg-well px-3 text-sm text-ink transition-colors placeholder:text-mute hover:border-line-strong;
+    @apply h-9 w-full rounded-[10px] border border-line bg-well px-3 text-sm text-ink transition-colors placeholder:text-mute hover:border-line-strong;
   }
 
   /* The dock shows the focus of the text box inside it. */
   .dock {
-    @apply rounded-2xl border border-[rgb(255_255_255/0.08)] bg-card shadow-float transition-[border-color,outline-color] hover:border-line-strong;
+    @apply rounded-[22px] border border-line-strong bg-raised shadow-float transition-[border-color,outline-color];
     outline: 1px solid transparent;
   }
 
   .dock:has(textarea:focus-visible) {
-    border-color: var(--color-cobalt);
-    outline-color: var(--color-cobalt);
+    border-color: var(--color-accent);
+    outline-color: var(--color-accent);
   }
 
   .dock textarea {
@@ -250,16 +270,16 @@
 
   /* Slides over the canvas, between its header and its bottom edge. */
   .drawer {
-    inset: 65px 9px 9px auto;
-    width: 360px;
+    inset: 53px 0 0 auto;
+    width: 380px;
     height: auto;
     margin: 0;
     padding: 0;
     overflow: hidden;
     border: 0 solid var(--color-line);
-    border-width: 1px 0 0 1px;
-    border-radius: 12px 0 15px;
-    background: var(--color-canvas);
+    border-color: var(--color-line-strong);
+    border-width: 0 0 0 1px;
+    background: var(--color-card);
     color: inherit;
     box-shadow: -16px 0 32px rgb(0 0 0 / 0.4);
     opacity: 0;
@@ -280,6 +300,105 @@
       opacity: 0;
       transform: translateX(16px);
     }
+  }
+}
+
+/* The main figure of a page stands on a light from below. */
+@layer components {
+  .card-hero {
+    border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-line));
+    background-image: radial-gradient(
+      circle at 50% 95%,
+      color-mix(in srgb, var(--color-accent) 30%, transparent),
+      transparent 65%
+    );
+  }
+
+  /* On a dark page a character gets a thin edge, and its dark parts turn grey, or nobody sees them. */
+  .bot-avatar .bot-edge:not([stroke]) {
+    stroke: rgb(255 255 255 / 0.34);
+    stroke-width: 6;
+    paint-order: stroke;
+  }
+
+  .bot-avatar .bot-edge[fill='#26272b'] {
+    fill: #50535f;
+  }
+
+  .bot-avatar .bot-line {
+    stroke: #50535f;
+  }
+
+  .bot-lit {
+    filter: drop-shadow(0 0 7px color-mix(in srgb, var(--color-accent) 70%, transparent));
+  }
+
+  /* An item on the brain. The map sets its place in every frame. */
+  .brain-item {
+    @apply absolute top-0 left-0 p-1 leading-none;
+    visibility: hidden;
+    will-change: transform;
+  }
+
+  .brain-item-name {
+    @apply absolute top-full left-1/2 -mt-px max-w-52 truncate rounded-[5px] px-1.5 text-micro whitespace-nowrap text-ink;
+    transform: translateX(-50%);
+    background: rgb(14 16 30 / 0.86);
+  }
+
+  .brain-mark {
+    display: block;
+    flex: none;
+    background: var(--item, var(--color-dim));
+  }
+
+  .brain-mark-open {
+    background: var(--color-card);
+    border: 2px solid var(--item, var(--color-dim));
+  }
+
+  .brain-mark-map {
+    outline: 2px solid white;
+    box-shadow:
+      0 0 0 3.5px var(--item),
+      0 1px 5px 2px rgb(10 10 50 / 0.45);
+  }
+
+  .brain-item[aria-pressed='true'] .brain-mark-map {
+    box-shadow:
+      0 0 0 5px var(--color-shell),
+      0 0 0 7px white;
+  }
+
+  /* A small word about a state. The word says it, the color only helps. */
+  .badge {
+    @apply inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line px-2 text-micro/5 whitespace-nowrap text-dim;
+  }
+
+  .badge-ok {
+    @apply border-ok/45 text-ok;
+  }
+
+  .badge-warn {
+    @apply border-warn/45 text-warn;
+  }
+
+  .badge-bad {
+    @apply border-bad/45 text-bad;
+  }
+
+  /* A few views or ranges, of which one is on. */
+  .segments {
+    @apply inline-flex rounded-full border border-line bg-well p-0.5;
+  }
+
+  .segments button {
+    @apply h-6.5 rounded-full px-3 text-xs text-dim transition-colors hover:text-ink;
+  }
+
+  .segments [aria-pressed='true'] {
+    @apply bg-raised text-ink;
+    box-shadow: 0 0 0 1px var(--color-accent-deep);
   }
 }
 
@@ -340,8 +459,8 @@
   width: fit-content;
   border-radius: 16px 16px 4px 16px;
   padding: 10px 16px;
-  background: var(--color-card);
-  border: 1px solid rgb(37 99 235 / 25%);
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-card));
+  border: 1px solid var(--color-line);
   overflow-wrap: anywhere;
 }
 .chat-chip,
@@ -353,10 +472,10 @@
   min-height: 34px;
   white-space: nowrap;
   background: var(--color-well);
-  border: 1px solid rgb(255 255 255 / 8%);
+  border: 1px solid var(--color-line);
   border-radius: 999px;
   font-size: 13px;
-  color: #c6cedc;
+  color: var(--color-ink);
   transition:
     border-color 150ms,
     background 150ms,
@@ -366,21 +485,21 @@
   background: var(--color-card);
 }
 .chat-chip:hover {
-  background: #101c33;
-  border-color: var(--color-cobalt);
+  background: var(--color-raised);
+  border-color: var(--color-accent);
   color: white;
 }
 .chat-chip:active {
   scale: 0.97;
 }
 .chat-decision {
-  border-left: 3px solid var(--color-cobalt);
+  border-left: 3px solid var(--color-accent-deep);
 }
 .chat-working::before,
 .chat-reveal::after {
   content: '';
   display: inline-block;
-  background: var(--color-cobalt);
+  background: var(--color-accent);
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -392,9 +511,6 @@
   border-radius: 1px;
   margin-left: 3px;
 }
-.dock:focus-within {
-  border-color: var(--color-cobalt);
-}
 .dock button[type='submit'] {
   transition:
     background-color 0.18s,
@@ -402,8 +518,8 @@
     color 0.18s;
 }
 .dock button[type='submit']:disabled {
-  background: #1b2230;
-  color: #98a2b4;
+  background: var(--color-line);
+  color: var(--color-mute);
   scale: 0.96;
 }
 @keyframes turn-in {

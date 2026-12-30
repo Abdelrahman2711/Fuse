@@ -66,7 +66,7 @@ export function Milestone({ label, detail }: { label: string; detail: string }) 
   return (
     <div className="chat-enter text-sm text-dim">
       <button className="chat-chip" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Check size={14} className="text-cobalt" />
+        <Check size={14} className="text-accent" />
         {label}
         <ChevronDown size={14} className={open ? 'rotate-180' : ''} />
       </button>

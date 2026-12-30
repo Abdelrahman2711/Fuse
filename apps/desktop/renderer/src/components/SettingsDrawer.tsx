@@ -1,6 +1,5 @@
 import type { FusePersonaConfig, FusePersonaId, TokenUsageSummary } from '@fuse/shared';
 import { X } from 'lucide-react';
-import type { RefObject } from 'react';
 import { TokenUsagePanel } from './TokenUsage.tsx';
 import { PersonaSettingsPanel } from './personas/PersonaSettingsPanel.tsx';
 
@@ -8,7 +7,6 @@ import { PersonaSettingsPanel } from './personas/PersonaSettingsPanel.tsx';
 export const SETTINGS_DRAWER_ID = 'settings-drawer';
 
 interface SettingsDrawerProps {
-  drawerRef: RefObject<HTMLElement | null>;
   personas: FusePersonaConfig[];
   personaName: (id: FusePersonaId) => string;
   onRename: (id: FusePersonaId, customName: string) => Promise<void>;
@@ -20,7 +18,6 @@ interface SettingsDrawerProps {
 
 /** A native popover, like the hardware drawer. */
 export function SettingsDrawer({
-  drawerRef,
   personas,
   personaName,
   onRename,
@@ -30,7 +27,6 @@ export function SettingsDrawer({
 }: SettingsDrawerProps) {
   return (
     <aside
-      ref={drawerRef}
       id={SETTINGS_DRAWER_ID}
       popover="auto"
       aria-label="Settings"

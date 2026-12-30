@@ -214,9 +214,9 @@ export function PersonaSettingsPanel({
   }
 
   return (
-    <section aria-label="Personas" className="card space-y-4 px-4 pt-3 pb-4 shadow-specular">
+    <section aria-label="Agents" className="card space-y-4 px-4 pt-3 pb-4 shadow-specular">
       <div className="flex h-8 items-center justify-between gap-3">
-        <h3 className="font-medium">Personas</h3>
+        <h3 className="font-medium">Agents</h3>
         <button
           type="button"
           disabled={allDefault || busy}

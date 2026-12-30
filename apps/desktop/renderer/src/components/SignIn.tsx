@@ -33,7 +33,7 @@ export function SignIn({ state: { waitingFor, error }, onLocalSignIn, onSignIn, 
       <div className="mx-auto flex w-80 flex-col items-center">
         <FuseLogo size={72} />
         <p className="mt-2 text-lead font-semibold">Fuse</p>
-        <h1 className="mt-10 text-display font-bold">Sign in</h1>
+        <h1 className="mt-10 text-display font-light">Sign in</h1>
         <div className="mt-6 w-full space-y-3">
           {onLocalSignIn ? (
             <button type="button" onClick={onLocalSignIn} className="btn btn-lift h-11 w-full text-base">

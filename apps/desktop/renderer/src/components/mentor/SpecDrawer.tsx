@@ -50,7 +50,7 @@ export function SpecDrawer({ id, drawerRef, triggerRef, markdown }: SpecDrawerPr
       id={id}
       popover="auto"
       aria-label="MISSION_SPEC.md"
-      className="drawer top-[65px]! right-[9px]! bottom-[9px]! left-auto! w-[480px]! max-w-[calc(100vw-18px)]!"
+      className="drawer w-[480px]!"
     >
       <div className="flex h-full flex-col">
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 pr-3 pl-5">

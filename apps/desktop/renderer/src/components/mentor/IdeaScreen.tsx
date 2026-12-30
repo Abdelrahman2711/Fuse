@@ -93,7 +93,7 @@ export function IdeaScreen({
       <div className="mx-auto w-full max-w-[640px]">
         <div className="flex flex-col items-center text-center">
           <FuseLogo size={72} />
-          <h1 className="mt-4 text-display font-bold">What is your idea?</h1>
+          <h1 className="mt-4 text-display font-light">What is your idea?</h1>
         </div>
         <form
           onSubmit={(event: FormEvent) => {

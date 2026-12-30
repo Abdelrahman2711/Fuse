@@ -6,8 +6,8 @@ const TOKEN_CLASSES: Record<TokenKind, string> = {
   plain: '',
   comment: 'text-mute',
   string: 'text-dim',
-  number: 'text-cobalt-soft',
-  keyword: 'text-cobalt-soft',
+  number: 'text-accent',
+  keyword: 'text-accent',
 };
 
 interface CodeCardProps {

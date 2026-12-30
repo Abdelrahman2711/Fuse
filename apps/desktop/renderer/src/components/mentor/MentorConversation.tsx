@@ -178,7 +178,7 @@ export function MentorConversation({
                     if (state.completedAt === null) return null;
                     return (
                       <div key={id} className="mt-3 border-t border-line pt-2">
-                        <p className="text-sm text-dim"><Check size={14} className="inline text-blue-400" /> {i + 1}. {labels[id]}</p>
+                        <p className="text-sm text-dim"><Check size={14} className="inline text-accent" /> {i + 1}. {labels[id]}</p>
                         {state.decisions.map((value, j) => (
                           editing === id + j ? (
                             <form key={j} className="flex flex-wrap gap-2 py-2" onSubmit={event => {
@@ -304,10 +304,10 @@ export function MentorConversation({
                     type="submit"
                     disabled={!canSend}
                     title="Enter to send, Shift+Enter for a new line"
-                    className="btn btn-primary text-sm"
+                    className="btn btn-primary size-8 px-0"
                   >
-                    Send
-                    <ArrowUp size={14} />
+                    <span className="sr-only">Send</span>
+                    <ArrowUp />
                   </button>
                 )}
               </span>

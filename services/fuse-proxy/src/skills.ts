@@ -1,4 +1,4 @@
-import { type FusePersonaId, type ProxyChatMessage, type ProxySessionState, type ProxyTaskType, specProgress } from '@fuse/shared';
+import { type FusePersonaId, type FuseSkillId, type ProxyChatMessage, type ProxySessionState, type ProxyTaskType, specProgress } from '@fuse/shared';
 
 /** What a persona concentrates on in one turn. `prompts.ts` puts the text after the persona's own rules. */
 export const SKILLS = {
@@ -48,9 +48,9 @@ export const SKILLS = {
 - You see check results and file names, not the code. Never say that you read the diff.`,
 
   'release-ship': `When they ask what is in this release, answer in two or three short lines: what changed for the people who use it, and what to try before the merge. Say it from the spec, the changed files, and the checks, and mention a check that failed. No changelog, and no list of files.`,
-} as const satisfies Record<string, string>;
+} as const satisfies Record<FuseSkillId, string>;
 
-export type SkillId = keyof typeof SKILLS;
+export type SkillId = FuseSkillId;
 
 export interface Turn {
   persona: FusePersonaId;

@@ -1,6 +1,7 @@
 import { forgetPreviews } from './lib/previewStorage.ts';
 import {
   type FusePersonaId,
+  type FuseSkillId,
   type HardwareProfile,
   type LifecycleStage,
   type MissionSession,
@@ -26,7 +27,12 @@ import { BuildGate } from './components/engine-gate/BuildGate.tsx';
 import { StageGate } from './components/execution/StageGate.tsx';
 import { IdeaScreen } from './components/mentor/IdeaScreen.tsx';
 import { MentorConversation } from './components/mentor/MentorConversation.tsx';
+import { AgentsPage } from './components/pages/AgentsPage.tsx';
+import { BrainPage } from './components/pages/BrainPage.tsx';
 import { HomePage, type PersonaWork } from './components/pages/HomePage.tsx';
+import { RunsPage } from './components/pages/RunsPage.tsx';
+import { SkillsPage } from './components/pages/SkillsPage.tsx';
+import { UsagePage } from './components/pages/UsagePage.tsx';
 import { formatIpcError, missionLabel, stageState } from './lib/format.ts';
 import {
   type FuseClient,
@@ -38,7 +44,7 @@ import { type Account, useAuth } from './lib/useAuth.ts';
 import { useDrafts } from './lib/useDrafts.ts';
 import { useMentor } from './lib/useMentor.ts';
 import { useMission } from './lib/useMission.ts';
-import { useOverview } from './lib/useOverview.ts';
+import { usePageData } from './lib/usePageData.ts';
 import { usePersonas } from './lib/usePersonas.ts';
 
 const loading = (
@@ -145,6 +151,8 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
   const [usageError, setUsageError] = useState<string | null>(null);
 
   const [page, setPage] = useState<Page>('home');
+  /** The skill that the Skills page shows. Other pages open it there. */
+  const [skillId, setSkillId] = useState<FuseSkillId>('idea-shaping');
 
   /** Null until the first look at the missions, which decides whether Fuse opens with the idea screen. */
   const [ideaOpen, setIdeaOpen] = useState<boolean | null>(startWithIdea || null);
@@ -153,7 +161,6 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
   /** A finished stage that is open for reading. */
   const [inspected, setInspected] = useState<{ missionId: string; stage: LifecycleStage } | null>(null);
 
-  const settingsRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
 
   const loadWorkspaces = useCallback(async (activeClient: FuseClient) => {
@@ -223,7 +230,7 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
   );
   const drafts = useDrafts();
   const mentor = useMentor(client.api, selectedMissionId, drafts, handleMissionChange);
-  const { overview, error: overviewError, reload: reloadOverview } = useOverview(client.api, missions);
+  const { data: overview, error: overviewError, reload: reloadOverview } = usePageData(client.api.getOverview, missions);
   const { personas, personaOf, rename, resetNames } = usePersonas(client.api.personas);
   const personaName = useCallback((id: FusePersonaId) => personaOf(id).customName, [personaOf]);
 
@@ -392,6 +399,10 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
     canvasRef.current?.focus();
   }
 
+  function handleOpenSkill(id: FuseSkillId): void {
+    setSkillId(id);
+    setPage('skills');
+  }
 
   const spec = mentor.session?.spec ?? null;
   // Before the build is allowed, the locked spec can be read too.
@@ -459,7 +470,7 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
         />
       )}
       {/* Hidden and not removed, so drafts and running work stay as they are behind the idea screen. */}
-      <div hidden={ideaOpen} className="grid h-full grid-cols-[248px_minmax(0,1fr)]">
+      <div hidden={ideaOpen} className="grid h-full grid-cols-[232px_minmax(0,1fr)]">
         <LeftRail
           systemStatus={systemStatus}
           page={page}
@@ -481,7 +492,6 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
           onDeleteMission={handleDeleteMission}
           onOpenNewMission={() => handleOpenIdea()}
           onRetryMissions={() => void loadMissions(client)}
-          personas={personas}
           workingPersonas={workingPersonas}
           account={account}
           onSignOut={onSignOut}
@@ -490,7 +500,7 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
         <div
           ref={canvasRef}
           tabIndex={-1}
-          className="my-2 mr-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-specular outline-none"
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line outline-none"
         >
           <CanvasHeader
             pageName={PAGES.find(({ id }) => id === page)?.label ?? null}
@@ -506,7 +516,7 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
             hardware={hardware}
             hardwareFailed={hardwareError !== null}
             usage={usage?.dailyTotalTokens ? usage : null}
-            onOpenUsage={() => settingsRef.current?.showPopover()}
+            onOpenUsage={() => setPage('usage')}
             onControlWindow={onControlWindow}
           />
 
@@ -531,7 +541,57 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
               onChangeDraft={setStartDraft}
               onStartMission={() => handleOpenIdea()}
               onOpenMission={handleOpenFromPage}
+              onOpenAgents={() => setPage('agents')}
             />
+          ) : page === 'runs' ? (
+            <RunsPage
+              api={client.api}
+              overview={overview}
+              overviewError={overviewError}
+              onRetryOverview={reloadOverview}
+              missions={missions}
+              workspaces={workspaces}
+              live={live}
+              personaName={personaName}
+              onOpenMission={handleOpenFromPage}
+            />
+          ) : page === 'agents' ? (
+            <AgentsPage
+              api={client.api}
+              missions={missions}
+              overview={overview}
+              overviewError={overviewError}
+              onRetryOverview={reloadOverview}
+              personas={personas}
+              workingPersonas={workingPersonas}
+              work={work}
+              onOpenSkill={handleOpenSkill}
+              onOpenMission={handleOpenFromPage}
+            />
+          ) : page === 'skills' ? (
+            <SkillsPage
+              personas={personas}
+              selectedId={skillId}
+              onSelect={setSkillId}
+              onOpenAgents={() => setPage('agents')}
+            />
+          ) : page === 'brain' ? (
+            <BrainPage
+              api={client.api}
+              missions={missions}
+              missionsLoading={missionsLoading}
+              workspaces={workspaces}
+              overview={overview}
+              overviewError={overviewError}
+              onRetryOverview={reloadOverview}
+              personas={personas}
+              onOpenMission={handleOpenFromPage}
+              onOpenWorkspace={handleOpenWorkspace}
+              onOpenSkill={handleOpenSkill}
+              onOpenAgents={() => setPage('agents')}
+            />
+          ) : page === 'usage' ? (
+            <UsagePage api={client.api} missions={missions} personas={personas} onOpenMission={handleOpenFromPage} />
           ) : selectedMission && spec && mentor.session && (screen === 'talk' || readsTalk) ? (
             <div className="min-h-0 flex-1">
               <MentorConversation
@@ -681,7 +741,6 @@ function CommandCenter({ demo, client, account, startWithIdea, onSignOut, onCont
         </div>
 
         <SettingsDrawer
-          drawerRef={settingsRef}
           personas={personas}
           personaName={personaName}
           onRename={rename}

@@ -1,6 +1,4 @@
 import {
-  type AgentRun,
-  FUSE_PERSONA_IDS,
   type FuseOverview,
   type FusePersonaConfig,
   type FusePersonaId,
@@ -13,7 +11,7 @@ import {
   type Workspace,
 } from '@fuse/shared';
 import { Folder, MessageSquare, Plus } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import {
   attentionLabel,
   formatEventTimestamp,
@@ -21,11 +19,14 @@ import {
   formatRelativeTime,
   MISSION_STATUS_LABELS,
 } from '../../lib/format.ts';
+import { PERSONA_COLORS } from '../../lib/personaColors.ts';
 import { CommandDock } from '../CommandDock.tsx';
 import { DotNumber } from '../DotNumber.tsx';
 import { ErrorNote } from '../ErrorNote.tsx';
+import { BotAvatar } from '../personas/BotAvatar.tsx';
 import { PillSelect } from '../PillSelect.tsx';
 import { StatusDot } from '../StatusDot.tsx';
+import { CardHead, DayColumns, LongList, PageFrame, PageWaiting, plural, runColumns } from './parts.tsx';
 
 /** What a persona is doing now, and where. */
 export interface PersonaWork {
@@ -37,58 +38,33 @@ export interface PersonaWork {
 
 const RUN_DAYS = 7;
 
-/** The shade of each persona in a chart. It never changes with the numbers. */
-const PERSONA_FILLS: Record<FusePersonaId, string> = { mentor: 'bg-ink', agent: 'bg-dim', bot: 'bg-mute' };
-
-function Heading({ title, count, action }: { title: string; count?: number; action?: ReactNode }) {
-  return (
-    <div className="mb-2 flex h-7 items-center gap-2">
-      <h2 className="font-medium">{title}</h2>
-      {count !== undefined && count > 0 && <span className="font-mono text-xs text-dim">{formatNumber(count)}</span>}
-      {action && <div className="ml-auto flex min-w-0">{action}</div>}
-    </div>
-  );
-}
-
-/** The first `limit` items, and a button for the rest. */
-function LongList<T>({
-  items,
-  limit,
-  className,
-  children,
-}: {
-  items: T[];
-  limit: number;
-  className: string;
-  children: (item: T) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <ul className={className}>{(open ? items : items.slice(0, limit)).map(children)}</ul>
-      {items.length > limit && (
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="btn mt-2">
-          {open ? 'Show fewer' : `Show all ${formatNumber(items.length)}`}
-        </button>
-      )}
-    </>
-  );
+export function describeWork(work: PersonaWork[], working: boolean): string {
+  const [first, ...others] = work;
+  if (!first) return working ? 'Working' : 'Ready';
+  const more = others.length > 0 ? `, and ${formatNumber(others.length)} more` : '';
+  return `${first.building ? 'Building' : 'Writing a reply in'} ${first.mission.title}${more}`;
 }
 
 function TokensByPersona({ usage, personas }: { usage: TokenUsageSummary; personas: FusePersonaConfig[] }) {
   return (
     <>
-      <div aria-hidden="true" className="mt-5 flex h-2 gap-0.5 overflow-hidden rounded-full bg-well">
-        {FUSE_PERSONA_IDS.filter((id) => usage.byPersona[id] > 0).map((id) => (
-          <span key={id} className={`min-w-0.5 ${PERSONA_FILLS[id]}`} style={{ flex: `${usage.byPersona[id]} 0 0` }} />
-        ))}
+      <div aria-hidden="true" className="mt-5 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-well">
+        {personas
+          .filter(({ id }) => usage.byPersona[id] > 0)
+          .map(({ id }) => (
+            <span
+              key={id}
+              className="min-w-1"
+              style={{ flex: `${usage.byPersona[id]} 0 0`, background: PERSONA_COLORS[id] }}
+            />
+          ))}
       </div>
-      <ul aria-label="Tokens today by persona" className="mt-3 space-y-1 text-xs">
+      <ul aria-label="Tokens today by agent" className="mt-3 space-y-0.5 text-left text-xs">
         {personas.map(({ id, customName }) => (
           <li key={id} className="flex h-5 items-center gap-2">
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-xs ${PERSONA_FILLS[id]}`} />
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-xs" style={{ background: PERSONA_COLORS[id] }} />
             <span className="min-w-0 truncate text-dim">{customName}</span>
-            <span className="ml-auto font-mono">{formatNumber(usage.byPersona[id])}</span>
+            <span className="ml-auto">{formatNumber(usage.byPersona[id])}</span>
           </li>
         ))}
       </ul>
@@ -96,35 +72,13 @@ function TokensByPersona({ usage, personas }: { usage: TokenUsageSummary; person
   );
 }
 
-/** One bar per day. The number stands above its bar, so nothing here depends on a pointer. */
-function RunsByDay({ days, runs }: { days: number[]; runs: AgentRun[] }) {
-  const bars = days.slice(0, -1).map((start, index) => {
-    const end = days[index + 1] ?? Infinity;
-    const count = runs.filter(({ startedAt }) => startedAt >= start && startedAt < end).length;
-    const isToday = index === days.length - 2;
-    return { start, count, label: isToday ? 'Today' : new Date(start).toLocaleDateString('en-US', { weekday: 'short' }) };
-  });
-  const most = Math.max(1, ...bars.map(({ count }) => count));
-  return (
-    <ol aria-label="Runs by day" className="mt-4 grid grid-cols-7 gap-2 text-center text-micro">
-      {bars.map(({ start, count, label }) => (
-        <li key={start} className="flex flex-col">
-          <span className={`order-1 font-mono ${count > 0 ? '' : 'text-dim'}`}>{formatNumber(count)}</span>
-          <span aria-hidden="true" className="order-2 mt-0.5 flex h-14 items-end justify-center border-b border-line-strong">
-            <span className="w-full max-w-6 rounded-t-sm bg-dim" style={{ height: `${(count / most) * 100}%` }} />
-          </span>
-          <span className="order-3 mt-1 text-dim">{label}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 function Figure({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex flex-col-reverse justify-end">
-      <dt className="mt-0.5 text-xs text-dim">{label}</dt>
-      <dd className="text-title font-bold">{formatNumber(value)}</dd>
+      <dt className="mt-1.5 text-xs text-dim">{label}</dt>
+      <dd>
+        <DotNumber value={value} pitch={4} />
+      </dd>
     </div>
   );
 }
@@ -132,14 +86,11 @@ function Figure({ label, value }: { label: string; value: number }) {
 /** A line in a list that opens its mission. */
 function MissionLine({
   title,
-  workspace,
   note,
   time,
   onOpen,
 }: {
   title: string;
-  /** Null where there is no room for it. */
-  workspace: string | null;
   note: string;
   time: string;
   onOpen: () => void;
@@ -150,69 +101,59 @@ function MissionLine({
         type="button"
         onClick={onOpen}
         title={title}
-        className="flex h-10 w-full items-center gap-4 rounded-lg px-3 text-left transition-colors hover:bg-hover"
+        className="flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors hover:bg-hover"
       >
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {workspace !== null && <span className="w-36 shrink-0 truncate text-xs text-dim">{workspace}</span>}
-        <span className={`shrink-0 truncate text-xs ${workspace === null ? 'text-dim' : 'w-44'}`}>{note}</span>
-        <span className="w-10 shrink-0 text-right font-mono text-xs text-dim">{time}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{title}</span>
+          <span className="block truncate text-xs text-dim">{note}</span>
+        </span>
+        <span className="shrink-0 text-xs text-dim">{time}</span>
       </button>
     </li>
   );
 }
 
-function MissionCard({
+function MissionProgress({
   mission,
   workspace,
-  personaName,
   onOpen,
 }: {
   mission: MissionSession;
   workspace: string;
-  personaName: (id: FusePersonaId) => string;
   onOpen: () => void;
 }) {
   const { title, stage, status } = mission;
-  const reached = LIFECYCLE_STAGES.indexOf(stage);
   const total = LIFECYCLE_STAGES.length;
-  const done = status === 'completed' ? total : reached;
-  const involved = [...new Set(LIFECYCLE_STAGES.slice(0, reached + 1).map((id) => STAGE_PERSONAS[id]))];
+  const done = status === 'completed' ? total : LIFECYCLE_STAGES.indexOf(stage);
   return (
-    <li className="flex min-w-0">
+    <li>
       <button
         type="button"
         onClick={onOpen}
-        className="card flex w-full min-w-0 flex-col p-4 text-left transition-colors hover:border-line-strong"
+        title={title}
+        className="block w-full rounded-[10px] p-2 text-left transition-colors hover:bg-hover"
       >
-        <span title={title} className="line-clamp-2 font-medium break-words">
-          {title}
-        </span>
-        <span className="mt-1 w-full truncate text-xs text-dim">{workspace}</span>
-        <span className="mt-3 mb-4 w-full truncate text-xs text-dim">{involved.map(personaName).join(', ')}</span>
-        <span aria-hidden="true" className="mt-auto flex w-full gap-0.5">
-          {LIFECYCLE_STAGES.map((id, index) => (
-            <span key={id} className={`h-1 flex-1 rounded-full ${index < done ? 'bg-dim' : 'bg-well'}`} />
-          ))}
-        </span>
-        <span className="mt-2 flex w-full items-center justify-between gap-2 text-xs">
-          <span>{status === 'active' ? STAGE_LABELS[stage] : MISSION_STATUS_LABELS[status]}</span>
-          <span className="text-dim">
-            <span className="font-mono">
-              {done}/{total}
-            </span>{' '}
-            stages
+        <span className="flex items-baseline gap-2">
+          <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+          <span className="shrink-0 text-xs text-dim">
+            {status === 'active' ? STAGE_LABELS[stage] : MISSION_STATUS_LABELS[status]}
           </span>
+        </span>
+        <span className="mt-0.5 block truncate text-xs text-dim">{workspace}</span>
+        <span className="sr-only">
+          {done} of {total} stages done
+        </span>
+        <span aria-hidden="true" className="mt-2 flex gap-0.5">
+          {LIFECYCLE_STAGES.map((id, index) => (
+            <span
+              key={id}
+              className={`h-1 flex-1 rounded-full ${index < done ? 'bg-accent' : index === done ? 'bg-accent-deep' : 'bg-line'}`}
+            />
+          ))}
         </span>
       </button>
     </li>
   );
-}
-
-function describeWork(work: PersonaWork[], working: boolean): string {
-  const [first, ...others] = work;
-  if (!first) return working ? 'Working' : 'Ready';
-  const more = others.length > 0 ? `, and ${formatNumber(others.length)} more` : '';
-  return `${first.building ? 'Building' : 'Writing a reply in'} ${first.mission.title}${more}`;
 }
 
 interface HomePageProps {
@@ -238,6 +179,7 @@ interface HomePageProps {
   onStartMission: () => void;
   /** `text` goes into the mission's box and is not sent. */
   onOpenMission: (missionId: string, text?: string) => void;
+  onOpenAgents: () => void;
 }
 
 /** What Fuse has done, what it is doing, and what waits for the user, across all workspaces. */
@@ -261,27 +203,18 @@ export function HomePage({
   onChangeDraft,
   onStartMission,
   onOpenMission,
+  onOpenAgents,
 }: HomePageProps) {
   const [targetId, setTargetId] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState('');
 
   if (missionsError !== null || overview === null || missionsLoading) {
-    const error = missionsError ?? overviewError;
     return (
-      <div className="flex-1 px-6 pt-8">
-        <div className="mx-auto w-full max-w-[1040px]">
-          {error !== null && !missionsLoading ? (
-            <ErrorNote
-              message={`Could not open Home: ${error}`}
-              onRetry={missionsError === null ? onRetryOverview : onRetryMissions}
-            />
-          ) : (
-            <p role="status" className="text-dim">
-              Loading
-            </p>
-          )}
-        </div>
-      </div>
+      <PageWaiting
+        name="Home"
+        error={missionsLoading ? null : (missionsError ?? overviewError)}
+        onRetry={missionsError === null ? onRetryOverview : onRetryMissions}
+      />
     );
   }
 
@@ -325,43 +258,179 @@ export function HomePage({
   );
 
   return (
-    <div className="zone-scroll edge-fade min-h-0 flex-1 px-4">
-      <div className="mx-auto w-full max-w-[1040px] space-y-6 pt-6 pb-8">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <PageFrame
+        title="Home"
+        note={
+          <span className="flex flex-wrap gap-2">
+            <span className={`badge ${waiting.length > 0 ? 'badge-warn' : ''}`}>
+              {waiting.length === 0 ? 'Nothing waits for you' : `${plural(waiting.length, 'mission')} ${waiting.length === 1 ? 'needs' : 'need'} you`}
+            </span>
+            <span className={`badge ${workingPersonas.size > 0 ? 'badge-ok' : ''}`}>
+              {workingPersonas.size === 0 ? 'Agents ready' : `${plural(workingPersonas.size, 'agent')} working`}
+            </span>
+          </span>
+        }
+      >
         {overviewError !== null && (
-          <ErrorNote message={`Could not refresh Home: ${overviewError}`} onRetry={onRetryOverview} />
+          <ErrorNote message={`Could not refresh Home: ${overviewError}`} onRetry={onRetryOverview} className="mb-4" />
         )}
-
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <section aria-label="Tokens today" className="card p-4 shadow-specular">
-              <h2 className="mb-3 text-dim">Tokens today</h2>
-              {usage ? (
-                <>
-                  <DotNumber value={usage.dailyTotalTokens} />
-                  <TokensByPersona usage={usage} personas={personas} />
-                </>
-              ) : usageError !== null ? (
-                <ErrorNote message={`Could not read the tokens: ${usageError}`} onRetry={onRetryUsage} />
+        {/* The space at the end lets the last card scroll out from under the message box. */}
+        <div className="grid grid-cols-2 items-start gap-3.5 pb-32 @5xl:grid-cols-[276px_minmax(0,1fr)_276px]">
+          <div className="grid min-w-0 grid-cols-1 gap-3.5">
+            <section aria-label="Agents" className="card p-4.5">
+              <CardHead title="Agents" note={workingPersonas.size === 0 ? 'All ready' : `${formatNumber(workingPersonas.size)} working`} />
+              <ul className="-mx-2">
+                {personas.map(({ id, customName }) => {
+                  const working = workingPersonas.has(id);
+                  const text = describeWork(
+                    work.filter(({ persona }) => persona === id),
+                    working,
+                  );
+                  return (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        onClick={onOpenAgents}
+                        className="flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                      >
+                        <BotAvatar persona={id} size={40} lit={working} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium">{customName}</span>
+                          <span title={text} className="flex items-center gap-1 text-xs text-dim">
+                            <StatusDot state={working ? 'active' : 'off'} />
+                            <span className="truncate">{text}</span>
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+            <section aria-label="Done today" className="card p-4.5">
+              <CardHead title="Done today" />
+              {doneToday.length === 0 ? (
+                <p className="text-dim">Nothing finished today</p>
               ) : (
-                <p role="status" className="text-dim">
-                  Loading
-                </p>
+                <LongList items={doneToday} limit={3} className="-mx-2">
+                  {({ key, missionId, title, note, at }) => (
+                    <MissionLine
+                      key={key}
+                      title={title}
+                      note={note}
+                      time={formatEventTimestamp(at)}
+                      onOpen={() => onOpenMission(missionId)}
+                    />
+                  )}
+                </LongList>
               )}
             </section>
-            <section aria-label={`Runs, ${RUN_DAYS} days`} className="card p-4 shadow-specular">
-              <h2 className="mb-3 text-dim">Runs, {RUN_DAYS} days</h2>
-              <DotNumber value={recentRuns.length} />
-              <RunsByDay days={days} runs={recentRuns} />
+          </div>
+
+          <div className="order-first col-span-2 grid min-w-0 grid-cols-1 gap-3.5 @5xl:order-none @5xl:col-span-1">
+            <div className="grid grid-cols-2 gap-3.5">
+              <section aria-label="Tokens today" className="card card-hero p-4.5">
+                <CardHead title="Tokens today" />
+                {usage ? (
+                  <>
+                    <DotNumber value={usage.dailyTotalTokens} />
+                    <TokensByPersona usage={usage} personas={personas} />
+                  </>
+                ) : usageError !== null ? (
+                  <ErrorNote message={`Could not read the tokens: ${usageError}`} onRetry={onRetryUsage} />
+                ) : (
+                  <p role="status" className="text-dim">
+                    Loading
+                  </p>
+                )}
+              </section>
+              <section aria-label={`Runs, ${RUN_DAYS} days`} className="card card-hero p-4.5">
+                <CardHead title={`Runs, ${RUN_DAYS} days`} />
+                <DotNumber value={recentRuns.length} />
+                <div className="mt-3">
+                  <DayColumns label="Runs by day" columns={runColumns(days, recentRuns)} height={56} />
+                </div>
+              </section>
+            </div>
+            <dl className="grid grid-cols-4 gap-4 px-2 py-2">
+              <Figure label="open missions" value={open.length} />
+              <Figure label="finished" value={finished.length} />
+              <Figure label="runs in total" value={runs.length} />
+              {workspacesKnown && <Figure label="workspaces" value={workspaces.length} />}
+            </dl>
+            <section aria-label="Needs you" className="card p-4.5">
+              <CardHead title="Needs you" note={waiting.length === 0 ? undefined : 'Longest wait first'} />
+              {waiting.length === 0 ? (
+                <p className="text-dim">Nothing waits for you</p>
+              ) : (
+                <LongList items={waiting} limit={5} className="-mx-2">
+                  {({ mission, reason }) => (
+                    <li key={mission.id} className="flex items-center gap-3 px-2 py-2">
+                      <span className="min-w-0 flex-1">
+                        <span title={mission.title} className="block truncate font-medium">
+                          {mission.title}
+                        </span>
+                        <span className="block truncate text-xs text-dim">
+                          {attentionLabel(reason, personaName)} · {workspaceName(mission.workspacePath)}, {formatRelativeTime(mission.updatedAt)}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Open ${mission.title}`}
+                        onClick={() => onOpenMission(mission.id)}
+                        className="btn"
+                      >
+                        Open
+                      </button>
+                    </li>
+                  )}
+                </LongList>
+              )}
             </section>
           </div>
-          <dl className="card grid grid-cols-4 gap-4 px-4 py-3">
-            <Figure label="Open missions" value={open.length} />
-            <Figure label="Finished missions" value={finished.length} />
-            <Figure label="All runs" value={runs.length} />
-            {workspacesKnown && <Figure label="Workspaces" value={workspaces.length} />}
-          </dl>
-        </div>
 
+          <section aria-label="Missions" className="card min-w-0 p-4.5">
+            <CardHead title="Missions" note={formatNumber(shown.length)} />
+            {workspaces.length > 1 && (
+              <div className="mb-2 flex">
+                <PillSelect
+                  label="Workspace"
+                  icon={<Folder size={12} className="mx-0.5" />}
+                  text={filter?.name ?? 'All workspaces'}
+                  value={filter?.path ?? ''}
+                  onChange={setWorkspaceFilter}
+                >
+                  <option value="">All workspaces</option>
+                  {workspaces.map(({ path, name }) => (
+                    <option key={path} value={path} title={path}>
+                      {name}
+                    </option>
+                  ))}
+                </PillSelect>
+              </div>
+            )}
+            {shown.length === 0 ? (
+              <p className="text-dim">
+                {missions.length === 0 ? 'No missions yet. Describe your first idea below' : 'No missions in this workspace'}
+              </p>
+            ) : (
+              <LongList items={shown} limit={6} className="-mx-2">
+                {(mission) => (
+                  <MissionProgress
+                    key={mission.id}
+                    mission={mission}
+                    workspace={workspaceName(mission.workspacePath)}
+                    onOpen={() => onOpenMission(mission.id)}
+                  />
+                )}
+              </LongList>
+            )}
+          </section>
+        </div>
+      </PageFrame>
+
+      <div className="absolute bottom-4 left-1/2 z-10 w-[min(640px,calc(100%-40px))] -translate-x-1/2">
         <CommandDock
           persona={target && personaOf(STAGE_PERSONAS[target.stage])}
           picker={
@@ -395,111 +464,6 @@ export function HomePage({
           stopping={false}
           onStop={() => {}}
         />
-
-        <section aria-label="Needs you">
-          <Heading title="Needs you" count={waiting.length} />
-          {waiting.length === 0 ? (
-            <p className="text-dim">Nothing waits for you</p>
-          ) : (
-            <LongList items={waiting} limit={5} className="card p-1">
-              {({ mission, reason }) => (
-                <MissionLine
-                  key={mission.id}
-                  title={mission.title}
-                  workspace={workspaceName(mission.workspacePath)}
-                  note={attentionLabel(reason, personaName)}
-                  time={formatRelativeTime(mission.updatedAt)}
-                  onOpen={() => onOpenMission(mission.id)}
-                />
-              )}
-            </LongList>
-          )}
-        </section>
-
-        <div className="grid grid-cols-2 gap-6">
-          <section aria-label="Done today" className="min-w-0">
-            <Heading title="Done today" count={doneToday.length} />
-            {doneToday.length === 0 ? (
-              <p className="text-dim">Nothing finished today</p>
-            ) : (
-              <LongList items={doneToday} limit={3} className="card p-1">
-                {({ key, missionId, title, note, at }) => (
-                  <MissionLine
-                    key={key}
-                    title={title}
-                    workspace={null}
-                    note={note}
-                    time={formatEventTimestamp(at)}
-                    onOpen={() => onOpenMission(missionId)}
-                  />
-                )}
-              </LongList>
-            )}
-          </section>
-          <section aria-label="Working now" className="min-w-0">
-            <Heading title="Working now" />
-            <ul className="card p-1">
-              {personas.map(({ id, customName }) => {
-                const working = workingPersonas.has(id);
-                const text = describeWork(
-                  work.filter(({ persona }) => persona === id),
-                  working,
-                );
-                return (
-                  <li key={id} className="flex h-10 items-center gap-2 px-3">
-                    <StatusDot state={working ? 'active' : 'off'} />
-                    <span className="max-w-40 shrink-0 truncate">{customName}</span>
-                    <span title={text} className={`ml-auto min-w-0 truncate pl-2 text-xs ${working ? '' : 'text-dim'}`}>
-                      {text}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        </div>
-
-        <section aria-label="Missions">
-          <Heading
-            title="Missions"
-            count={shown.length}
-            action={
-              workspaces.length > 1 && (
-                <PillSelect
-                  label="Workspace"
-                  icon={<Folder size={12} className="mx-0.5" />}
-                  text={filter?.name ?? 'All workspaces'}
-                  value={filter?.path ?? ''}
-                  onChange={setWorkspaceFilter}
-                >
-                  <option value="">All workspaces</option>
-                  {workspaces.map(({ path, name }) => (
-                    <option key={path} value={path} title={path}>
-                      {name}
-                    </option>
-                  ))}
-                </PillSelect>
-              )
-            }
-          />
-          {shown.length === 0 ? (
-            <p className="text-dim">
-              {missions.length === 0 ? 'No missions yet. Describe your first idea above' : 'No missions in this workspace'}
-            </p>
-          ) : (
-            <LongList items={shown} limit={9} className="grid grid-cols-3 gap-3">
-              {(mission) => (
-                <MissionCard
-                  key={mission.id}
-                  mission={mission}
-                  workspace={workspaceName(mission.workspacePath)}
-                  personaName={personaName}
-                  onOpen={() => onOpenMission(mission.id)}
-                />
-              )}
-            </LongList>
-          )}
-        </section>
       </div>
     </div>
   );

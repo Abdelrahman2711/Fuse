@@ -27,6 +27,7 @@ import {
   type Workspace,
   isReadyToLock,
   isStageSpecified,
+  recentDays,
   stageBlocker,
 } from '@fuse/shared';
 import type { MockHardwarePreset } from '../lib/fuseClient.ts';
@@ -608,6 +609,51 @@ export function createMockFuseApi(): FuseIpcApi {
         }),
         runs: [...executions.values()].flatMap(({ runs }) => runs).sort((a, b) => b.startedAt - a.startedAt),
       });
+    },
+
+    async getRunRecord(runId) {
+      await delay(80);
+      const execution = [...executions.values()].find(({ runs }) => runs.some(({ id }) => id === runId));
+      if (!execution) throw new Error('That run does not exist.');
+      const order = eventsByMission
+        .get(execution.missionId)
+        ?.find((event) => event.kind === 'order' && event.runId === runId);
+      return structuredClone({
+        dispatch: order?.kind === 'order' ? order.dispatch : null,
+        events: execution.events.filter((event) => event.runId === runId),
+      });
+    },
+
+    async listDecisions() {
+      await delay(80);
+      return missions
+        .flatMap(({ id }) => {
+          const { spec } = requireMission(id).execution;
+          if (spec === null) return [];
+          return SPEC_CHECKPOINTS.flatMap(({ id: checkpointId }) => {
+            const { decisions, completedAt } = spec.checkpoints[checkpointId];
+            if (completedAt === null || checkpointId === 'review') return [];
+            return [{ missionId: id, checkpointId, decisions: [...decisions], completedAt }];
+          });
+        })
+        .sort((a, b) => b.completedAt - a.completedAt);
+    },
+
+    /** Today is what `getTokenUsage` says. The days before it follow a fixed pattern. */
+    async getUsageHistory(range) {
+      await delay(80);
+      return recentDays(range, Date.now())
+        .slice(0, -1)
+        .flatMap((day, index) =>
+          FUSE_PERSONA_IDS.flatMap((persona, place) => {
+            const share = index === range - 1 ? 1 : ((index * 7 + place * 5) % 9) / 8;
+            const total = Math.round(tokens[persona] * share);
+            if (total === 0) return [];
+            const missionId = missions[(index + place) % (missions.length + 1)]?.id ?? null;
+            const outputTokens = Math.round(total * 0.2);
+            return [{ day, persona, missionId, answers: 1 + ((index + place) % 6), inputTokens: total - outputTokens, outputTokens }];
+          }),
+        );
     },
 
     async listWorkspaces() {

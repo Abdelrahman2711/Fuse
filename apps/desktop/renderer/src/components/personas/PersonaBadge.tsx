@@ -1,5 +1,6 @@
 import type { FusePersonaConfig, SessionGoalProgress } from '@fuse/shared';
 import { StatusDot } from '../StatusDot.tsx';
+import { BotAvatar } from './BotAvatar.tsx';
 
 export interface PersonaBadgeProps {
   persona: FusePersonaConfig;
@@ -17,8 +18,9 @@ export function PersonaBadge({ persona, working, progress }: PersonaBadgeProps) 
   return (
     <span
       title={`${persona.customName} · ${persona.roleLabel}`}
-      className="pill h-7 max-w-full gap-1.5 pr-2.5 pl-1.5"
+      className="pill h-7 max-w-full gap-1.5 pr-2.5 pl-1"
     >
+      <BotAvatar persona={persona.id} size={24} />
       <StatusDot state={working ? 'active' : 'on'} srLabel={statusLabel} />
       <span className="min-w-0 truncate font-medium text-ink">{persona.customName}</span>
       {progress && (

@@ -11,7 +11,20 @@ export interface LiveDiff {
   onRetry: () => void;
 }
 
-/** What the engine was told, word for word, and what it has changed so far. */
+/** What the engine was told, word for word. */
+export function PromptText({ text }: { text: string }) {
+  return (
+    <pre
+      tabIndex={0}
+      aria-label="Director prompt"
+      className="max-h-80 overflow-auto rounded-xl border border-line bg-well px-4 py-3 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] text-dim"
+    >
+      {text}
+    </pre>
+  );
+}
+
+/** The prompt, and what the engine has changed so far. */
 export function DirectorPanel({
   dispatch,
   diff,
@@ -48,13 +61,7 @@ export function DirectorPanel({
       </button>
       {open && (
         <div id={panelId} className="mt-2 space-y-3">
-          <pre
-            tabIndex={0}
-            aria-label="Director prompt"
-            className="max-h-80 overflow-auto rounded-xl border border-line bg-well px-4 py-3 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] text-dim"
-          >
-            {dispatch.enginePrompt}
-          </pre>
+          <PromptText text={dispatch.enginePrompt} />
           {diff &&
             (diff.error ? (
               <ErrorNote message={`Could not read the changes: ${diff.error}`} onRetry={diff.onRetry} />

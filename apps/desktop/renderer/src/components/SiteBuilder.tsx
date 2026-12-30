@@ -88,7 +88,7 @@ export function SiteBuilder({ title, id, run, generate, cancel }: Props) {
         <p className="text-sm text-dim">Ask for advice or a change. Sending shares this page and up to six recent exchanges with Fuse’s cloud service.</p>
         <div ref={log} role="log" className="max-h-60 space-y-3 overflow-y-auto break-words">
           {turns.map((t,i) => <div key={i} className="space-y-2">
-            <p className="ml-auto w-fit max-w-[90%] rounded-xl bg-blue-600/20 px-3 py-2">{t.request}</p>
+            <p className="ml-auto w-fit max-w-[90%] rounded-xl bg-accent/18 px-3 py-2">{t.request}</p>
             <p className="whitespace-pre-wrap">{t.answer}</p>
             <small className="text-dim">{t.outcome}</small>
           </div>)}

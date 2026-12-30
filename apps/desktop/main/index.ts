@@ -32,7 +32,7 @@ function createWindow(): void {
     icon: process.platform === 'win32' ? iconIco : iconPng,
     show: false,
     // The `shell` token from the renderer's index.css.
-    backgroundColor: '#050507',
+    backgroundColor: '#121318',
     // The page draws the title bar and its buttons. macOS keeps its own, centered on the page's brand row.
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 20, y: 30 },

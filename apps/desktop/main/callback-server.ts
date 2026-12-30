@@ -17,8 +17,8 @@ function renderPage(message: string): string {
     <title>Fuse</title>
     <style>
       :root { color-scheme: dark; }
-      body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; box-sizing: border-box; background: #050507; color: #f4f5f7; font-family: Inter, "Segoe UI", system-ui, sans-serif; text-align: center; }
-      h1 { margin: 0; font-size: 22px; line-height: 28px; letter-spacing: -0.02em; }
+      body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; box-sizing: border-box; background: linear-gradient(160deg, #1a1e29, #121318 45%); color: #f2f4f8; font-family: Inter, "Segoe UI", system-ui, sans-serif; text-align: center; }
+      h1 { margin: 0; font-size: 26px; line-height: 32px; font-weight: 300; letter-spacing: -0.02em; }
     </style>
   </head>
   <body>

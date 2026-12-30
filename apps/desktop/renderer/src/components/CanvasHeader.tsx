@@ -71,7 +71,7 @@ function Breadcrumb({
 }
 
 const STAGE_STYLES: Record<StageState, string> = {
-  current: 'bg-cobalt text-white',
+  current: 'bg-raised text-ink shadow-[0_0_0_1px_var(--color-accent-deep)]',
   done: 'hover:text-ink active:bg-hover',
   locked: 'cursor-not-allowed text-mute opacity-70',
 };
@@ -217,7 +217,7 @@ export function CanvasHeader({
   onControlWindow,
 }: CanvasHeaderProps) {
   return (
-    <header className="app-drag-region @container h-14 shrink-0">
+    <header className="app-drag-region @container h-13 shrink-0 border-b border-line">
       {/* Equal side columns center the lifecycle. A long GPU name may push it left, but never overlaps. */}
       <div className="grid h-full grid-cols-[minmax(0,1fr)_auto_minmax(min-content,1fr)] items-center gap-4 pr-3 pl-5">
         {pageName === null ? (

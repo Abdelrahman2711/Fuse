@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import type { HardwareProfile } from '@fuse/shared';
+import { type DirectorDispatch, type HardwareProfile, recentDays } from '@fuse/shared';
 import { addMission, ALL_ALLOWED, lockSpecOf, turnOf } from '../testing.ts';
 import { openStore } from './index.ts';
 
@@ -166,4 +166,59 @@ test('invalid references are rejected and leave nothing behind', () => {
   assert.throws(() => store.addExchange('nope', 'x', 'bot', 'x'), /FOREIGN KEY/);
   assert.deepEqual(store.listMissions(), []);
   store.close();
+});
+
+test('the pages read runs, settled points, and usage from the record', () => {
+  const store = openStore(':memory:');
+  store.addWorkspace('C:/work');
+  const { id } = addMission(store, 'C:/work');
+  lockSpecOf(store, id);
+  const dispatch: DirectorDispatch = { order: 'Add it', summary: 'A file', enginePrompt: 'Do it', engine: 'managed-api' };
+  const run = store.startRun(id, 'managed-api', dispatch);
+  const other = store.startRun(id, 'managed-api', { ...dispatch, enginePrompt: 'Again' });
+  const event = { missionId: id, runId: run.id, runnerId: 'managed-api', type: 'text', content: 'Done.', timestamp: 1 } as const;
+  store.addRunEvent(event);
+  assert.deepEqual(store.getRunRecord(run.id), { dispatch, events: [event] });
+  assert.equal(store.getRunRecord(other.id).dispatch?.enginePrompt, 'Again');
+  assert.throws(() => store.getRunRecord('nope'), /does not exist/);
+
+  // Ten points are settled. The lock is the eleventh, and it is not a decision.
+  const decisions = store.listDecisions();
+  assert.equal(decisions.length, 10);
+  assert.deepEqual(decisions[0], { missionId: id, checkpointId: 'problem', decisions: ['Decided'], completedAt: 1 });
+
+  store.addTokenUsage({ missionId: id, persona: 'mentor', inputTokens: 10, outputTokens: 1 });
+  store.addTokenUsage({ missionId: id, persona: 'mentor', inputTokens: 20, outputTokens: 2 });
+  store.addTokenUsage({ missionId: id, persona: 'agent', inputTokens: 5, outputTokens: 5 });
+  const day = new Date().setHours(0, 0, 0, 0);
+  assert.deepEqual(store.getUsageHistory(7), [
+    { day, persona: 'mentor', missionId: id, answers: 2, inputTokens: 30, outputTokens: 3 },
+    { day, persona: 'agent', missionId: id, answers: 1, inputTokens: 5, outputTokens: 5 },
+  ]);
+  store.deleteMission(id);
+  assert.deepEqual(store.listDecisions(), []);
+  assert.deepEqual(store.getUsageHistory(7).map(({ missionId, answers }) => [missionId, answers]), [[null, 2], [null, 1]]);
+  store.close();
+});
+
+test('usage falls on its calendar day, and answers before the range are left out', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fuse-usage-'));
+  try {
+    const path = join(dir, 'fuse.db');
+    openStore(path).close();
+    const midnight = new Date().setHours(0, 0, 0, 0);
+    const db = new DatabaseSync(path);
+    const add = db.prepare("INSERT INTO token_usage_ledger (persona, input_tokens, output_tokens, created_at) VALUES ('bot', 1, 0, ?)");
+    const start = recentDays(7, Date.now())[0] ?? 0;
+    for (const at of [start - 1, start, midnight - 1, midnight, Date.now() + 3 * 86_400_000]) add.run(at);
+    db.close();
+    const store = openStore(path);
+    assert.deepEqual(
+      store.getUsageHistory(7).map(({ day, answers }) => [day, answers]),
+      [[start, 1], [new Date(midnight - 1).setHours(0, 0, 0, 0), 1], [midnight, 2]],
+    );
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -107,9 +107,9 @@ export function CommandDock({
               type="submit"
               disabled={!canSend}
               title={`Enter to ${submitLabel.toLowerCase()}, Shift+Enter for a new line`}
-              className="btn btn-primary text-sm"
+              className="btn btn-primary size-8 px-0"
             >
-              {submitLabel}
+              <span className="sr-only">{submitLabel}</span>
               <ArrowUp />
             </button>
           )}

@@ -1,5 +1,4 @@
 import {
-  type FusePersonaConfig,
   type FusePersonaId,
   type MissionSession,
   type MissionStatus,
@@ -11,7 +10,6 @@ import {
   CirclePause,
   Folder,
   type LucideIcon,
-  Pencil,
   Plus,
   Settings,
   Trash2,
@@ -19,7 +17,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { MISSION_STATUS_LABELS, formatIpcError, formatRelativeTime } from '../lib/format.ts';
-import { PAGES, type Page, type PageEntry } from '../lib/pages.ts';
+import { type Page, PAGE_GROUPS, type PageEntry } from '../lib/pages.ts';
 import { IS_MAC } from '../lib/platform.ts';
 import type { Account } from '../lib/useAuth.ts';
 import { ErrorNote } from './ErrorNote.tsx';
@@ -188,18 +186,6 @@ function MissionRow({
   );
 }
 
-function PersonaRow({ persona, working }: { persona: FusePersonaConfig; working: boolean }) {
-  return (
-    <li className="row" title={persona.description}>
-      <StatusDot state={working ? 'active' : 'on'} />
-      <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="truncate text-ink">{persona.customName}</span>
-        <span className="ml-auto shrink-0 text-xs">{working ? 'Active' : persona.roleLabel}</span>
-      </span>
-    </li>
-  );
-}
-
 function AccountRow({ account: { name, email, avatarUrl }, onSignOut }: { account: Account; onSignOut: () => void }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   return (
@@ -259,7 +245,6 @@ interface LeftRailProps {
   onOpenNewMission: () => void;
   onRetryMissions: () => void;
 
-  personas: FusePersonaConfig[];
   /** The personas that are writing or building now. */
   workingPersonas: ReadonlySet<FusePersonaId>;
 
@@ -288,16 +273,14 @@ export function LeftRail({
   onDeleteMission,
   onOpenNewMission,
   onRetryMissions,
-  personas,
   workingPersonas,
   account,
   onSignOut,
 }: LeftRailProps) {
   return (
-    <aside aria-label="Pages, workspaces, missions, and personas" className="flex min-h-0 flex-col">
-      {/* 72px puts the brand on the same center line as the canvas header. */}
+    <aside aria-label="Pages, workspaces, and missions" className="flex min-h-0 flex-col">
       <header
-        className={`app-drag-region flex h-18 shrink-0 items-center gap-2 pr-3.5 ${IS_MAC ? 'pl-22' : 'pl-3.5'}`}
+        className={`app-drag-region flex h-13 shrink-0 items-center gap-2 pr-3.5 ${IS_MAC ? 'pl-22' : 'pl-3.5'}`}
       >
         <FuseLogo size={26} />
         <span className="text-base font-semibold tracking-[-0.02em]">Fuse</span>
@@ -310,23 +293,36 @@ export function LeftRail({
         </span>
       </header>
 
-      <div className="zone-scroll min-h-0 flex-1 space-y-6 pb-3">
+      <div className="zone-scroll min-h-0 flex-1 space-y-4 pb-3">
         <nav aria-label="Pages">
-          <ul className="space-y-0.5">
-            {PAGES.map(({ id, label, icon: Icon }) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  aria-current={id === page ? 'page' : undefined}
-                  onClick={() => onOpenPage(id)}
-                  className={`row ${id === page ? 'bg-raised' : ''}`}
-                >
-                  <Icon />
-                  {label}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {PAGE_GROUPS.map(({ title, pages }) => (
+            <div key={title}>
+              {title !== null && (
+                <h2 className="pt-3 pb-1 pl-2 text-micro tracking-wider text-mute uppercase">{title}</h2>
+              )}
+              <ul className="space-y-0.5">
+                {pages.map(({ id, label, icon: Icon }) => (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      aria-current={id === page ? 'page' : undefined}
+                      onClick={() => onOpenPage(id)}
+                      className="row"
+                    >
+                      <Icon />
+                      {label}
+                      {id === 'agents' && workingPersonas.size > 0 && (
+                        <span className="ml-auto flex items-center gap-1 text-xs">
+                          <StatusDot state="active" />
+                          {workingPersonas.size} working
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
 
         <Section
@@ -367,7 +363,7 @@ export function LeftRail({
                       aria-current={isActive ? 'true' : undefined}
                       title={workspace.path}
                       onClick={() => onOpenWorkspace(workspace.path)}
-                      className={`row pr-9 ${isActive ? 'bg-raised' : ''}`}
+                      className="row pr-9"
                     >
                       <Folder />
                       <span className="truncate">{workspace.name}</span>
@@ -419,31 +415,10 @@ export function LeftRail({
             </ul>
           )}
         </Section>
-
-        <Section
-          title="Personas"
-          action={
-            <button
-              type="button"
-              popoverTarget={SETTINGS_DRAWER_ID}
-              aria-label="Rename the personas"
-              title="Rename the personas"
-              className="icon-btn"
-            >
-              <Pencil size={12} />
-            </button>
-          }
-        >
-          <ul className="space-y-0.5">
-            {personas.map((persona) => (
-              <PersonaRow key={persona.id} persona={persona} working={workingPersonas.has(persona.id)} />
-            ))}
-          </ul>
-        </Section>
       </div>
 
-      <footer className="px-2 pt-1 pb-3">
-        <button type="button" popoverTarget={SETTINGS_DRAWER_ID} title="Persona names and token usage" className="row h-9">
+      <footer className="border-t border-line px-2 pt-2 pb-2">
+        <button type="button" popoverTarget={SETTINGS_DRAWER_ID} title="Names of the agents, and token usage" className="row">
           <Settings size={14} className="mx-px" />
           Settings
         </button>

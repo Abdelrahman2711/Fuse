@@ -86,27 +86,17 @@ In the lifecycle bar, finished stages open for reading, and later stages stay lo
 - Without a git repository, Fuse Agent edits the folder itself, and the UI says so before the user approves.
 - Checks run the project's scripts on the user's PC without a sandbox. Only Node projects have checks for now.
 
-## Visual identity: Obsidian and Cobalt
+## Visual identity
 
-A native desktop app: an obsidian shell, one raised canvas, soft borders, and one blue accent. The binding design tokens and UI rules are in [AGENTS.md](../AGENTS.md).
-
-| Role | Value |
-| --- | --- |
-| Window frame and rail | `#050507` |
-| Canvas | `#0C0E12` |
-| Cards and command dock | `#11141B` |
-| Recessed pills and code | `#080A0E` |
-| Borders | White at 7% |
-| Accent (Cobalt) | `#2563EB` |
+A native desktop app with the FounderOS look: dark graphite with a cool light, soft cards with large corners, thin large titles, dotted figures, and one pale blue accent. Each agent has a character and a color. The Fuse logo stays as it is. The binding design tokens and UI rules are in [AGENTS.md](../AGENTS.md).
 
 ## Layout: two panes and a drawer
 
 ### Left rail: Mission and Fleet
 
 - Fuse logo and app status
-- The pages about all missions, with Home first
+- The pages about all missions: Home, Agents, Runs, Brain, Skills, and Usage
 - Workspaces, and the missions of the active workspace
-- Personas: the three names and their roles
 - Settings, and the account with Sign out
 
 ### Canvas: Command and Execution
@@ -127,20 +117,21 @@ A page fills the canvas and covers all workspaces. The header then shows its nam
 | Page | Shows | Status |
 | --- | --- | --- |
 | Home | What needs the user, what is done today, who is working, and all missions | Built |
-| Runs | Every build, with its order, its prompt, and its output | Planned |
-| Usage | Tokens by day, by persona, and by mission. Never a cost | Planned |
-| Team | Which persona holds which mission | Planned |
-| Memory | Every record Fuse keeps, as a map and as bars | Planned |
+| Agents | The three agents on a wheel with their skills, what each one does now, and which missions it holds | Built |
+| Runs | Every build, with its order, its prompt, and its output | Built |
+| Brain | Every record Fuse keeps on a brain of dots: agents, skills, missions, decisions, runs, and workspaces | Built |
+| Skills | What each agent can do, and when Fuse uses it | Built |
+| Usage | Tokens by day, by agent, and by mission. Never a cost | Built |
 | Board | A free surface with tiles from the other pages | Planned |
 
-Home, from top to bottom:
+Home:
 
-- Tokens today by persona, and the runs of the last 7 days
+- Tokens today by agent, and the runs of the last 7 days
 - Open missions, finished missions, all runs, and workspaces
-- The command dock. It starts a new mission, or opens an open one with the text in its box, not sent
 - Needs you: the missions that wait for an answer, the lock, the permission, a build, the checks, or the merge, oldest first
-- Done today, and what each persona is doing now
-- The missions, with their personas and their progress
+- What each agent is doing now, and what is done today
+- The missions, with their progress
+- The command dock at the bottom. It starts a new mission, or opens an open one with the text in its box, not sent
 
 ### Slide-over drawers
 
@@ -151,8 +142,8 @@ Hardware:
 
 Settings:
 
-- The persona names, and a reset to the defaults
-- Token usage today and in this session, by persona
+- The names of the agents, and a reset to the defaults
+- Token usage today and in this session, by agent
 
 ## The cloud proxy
 

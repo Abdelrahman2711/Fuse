@@ -15,7 +15,7 @@ import { STAGE_PERSONAS } from '@fuse/shared';
 import { Milestone, Reply, useFollow } from './Chat.tsx';
 import { useMemo } from 'react';
 import { splitNote } from '../lib/code.ts';
-import { MISSION_STATUS_LABELS, eventLabel, formatEventTimestamp } from '../lib/format.ts';
+import { MISSION_STATUS_LABELS, eventLabel, formatEventTimestamp, runnerLabel } from '../lib/format.ts';
 import type { MissionActivity, MissionView } from '../lib/useMission.ts';
 import { CodeCard } from './CodeCard.tsx';
 import { ErrorNote } from './ErrorNote.tsx';
@@ -33,7 +33,8 @@ import { Writing } from './personas/Writing.tsx';
 /** The start screen, the mission, and the command dock share one centered column. */
 export const COLUMN = 'mx-auto w-full max-w-[740px]';
 
-function Note({ text }: { text: string }) {
+/** Text from the user, with its code in cards. */
+export function Note({ text }: { text: string }) {
   const parts = useMemo(() => splitNote(text), [text]);
   return (
     <div className="chat-user ml-auto max-w-[85%] space-y-3">
@@ -234,7 +235,7 @@ export function CenterCanvas({
         {/* Auto margins center it and still let a short window scroll to the top. */}
         <div className={`${COLUMN} my-auto flex flex-col items-center py-8 text-center`}>
           <FuseLogo size={88} />
-          <h1 className="mt-3 text-title font-bold">Start a mission</h1>
+          <h1 className="mt-3 text-title font-light">Start a mission</h1>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             {quickActions.map(({ icon: Icon, label, disabled = false, run }) => (
               <button key={label} type="button" disabled={disabled} onClick={run} className="btn h-9">
@@ -261,7 +262,7 @@ export function CenterCanvas({
     <main ref={scrollerRef} aria-label="Mission" className="zone-scroll edge-fade min-h-0 flex-1 px-4">
       <div ref={contentRef} className={COLUMN}>
         <header className="pt-8 pb-7">
-          <h1 className="text-title font-bold break-words">{mission.title}</h1>
+          <h1 className="text-title font-light break-words">{mission.title}</h1>
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-dim">
             {branch !== null && (
               <>
@@ -317,7 +318,7 @@ export function CenterCanvas({
                 return (
                   <li key={run.id} className="space-y-1">
                     <StreamOutputCard
-                      runnerLabel={run.runnerId === 'managed-api' ? personaName('agent') : 'Earlier engine'}
+                      runnerLabel={runnerLabel(run, personaName)}
                       run={run}
                       events={
                         (run.status === 'running' ? live[run.id] : undefined) ?? recorded.get(run.id) ?? NO_EVENTS

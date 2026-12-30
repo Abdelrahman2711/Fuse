@@ -67,6 +67,7 @@ The app sends `POST /v1/chat` with a persona, a task type, the persona's name, t
 | Key rotation, cooldowns, and failover between providers | `services/fuse-proxy/src/key-pool.ts` |
 | Endpoints, and the models of each role | `services/fuse-proxy/src/providers.ts` |
 | What each persona is told, and how its answer is read | `services/fuse-proxy/src/prompts.ts` |
+| The skills, and which one or two a message gets | `services/fuse-proxy/src/skills.ts` |
 | The app's side of it | `packages/agent-core/src/providers/fuse-proxy-client.ts` |
 | From a key list to the secrets | `scripts/upload-keys-to-cloudflare.mjs` |
 
@@ -124,91 +125,109 @@ The app sends `POST /v1/chat` with a persona, a task type, the persona's name, t
 
 ## Design direction
 
-- **Product:** Fuse takes each mission from Plan to Ship with three personas, and builds in the developer's own repository on their own PC.
-- **Character:** exact, steady, current-carrying.
-- **World:** the electrical panel. Obsidian enamel, a glass fuse, one live conductor.
-- **Moment:** the logo on the start screen, and the code card inside a mission. Everything around them stays quiet.
+- **Product:** Fuse takes each mission from Plan to Ship with three agents, and builds in the developer's own repository on their own PC.
+- **Look:** the FounderOS look, chosen by the user on 30 December 2026. It replaces the Obsidian and Cobalt look and its rules. Dark graphite with a cool light from the top left, soft cards with large corners, thin large titles, dotted figures, and one pale blue accent.
+- **Moment:** the brain of dots. Next to it, the wheel of the agents.
 - **Signature:** the Fuse logo, three parallel cobalt blades. Its geometry and colors are locked in `FuseLogo.tsx`. Never redraw, recolor, outline, or animate it. Use it in the rail header, on the sign-in and idea screens, on the browser page that ends a sign-in, and as the app icon (`apps/desktop/resources/`) only.
+- **Real data only.** The FounderOS prototype runs on made-up agents, skills, and numbers. Fuse shows its own three agents, their nine skills, and what is in SQLite. Do not add an agent, a skill, a page, or a button that has nothing behind it. The name and the logo of FounderOS stay out of Fuse.
 
 ## Layout
 
-Two panes, with no permanent right sidebar. Sign-in and "What is your idea?" come before them, each as one centered column on the bare shell (`FocusFrame.tsx`). The Mentor conversation and the build gate fill the canvas next to the rail.
+Two panes, with no permanent right sidebar. Sign-in and "What is your idea?" come before them, each as one centered column (`FocusFrame.tsx`). The Mentor conversation and the build gate fill the canvas next to the rail.
 
-- **Rail:** 248px, directly on the shell. Brand header, the pages, Workspaces, Missions, Personas, and at the bottom the Settings row and the account row with Sign out. Everything between the header and the Settings row scrolls as one.
-- **Canvas:** one raised container, inset 8px from the top, right, and bottom of the window. It holds a 56px header, a content column of at most 780px, and the command dock. A page has a column of at most 1040px instead, and its dock, if it has one, scrolls with it.
-- **Pages:** Home, Board, Team, Memory, Runs, and Usage, about the missions of all workspaces. A page is in the rail once it is built, and never as a placeholder. Fuse opens with Home. Each page has a loading, an empty, and an error state. `App.tsx` only switches between them.
-- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once tokens were used, the telemetry pill, and the window buttons. On a page, its name takes the place of the breadcrumb and the switch.
-- **Hardware drawer:** slides over the canvas from the telemetry pill. It never moves the content under it.
-- **Settings drawer:** the same drawer, with the persona names and the token usage. It opens from the Settings row and the Personas section in the rail, and from the token pill in the header.
+- **Rail:** 232px, with a line on its right. Brand header, the pages by group (Home, Agents, Runs, then Knowledge with Brain and Skills, then System with Usage), Workspaces, Missions, and at the bottom the Settings row and the account row with Sign out. Everything between the header and the Settings row scrolls as one. While an agent works, the Agents row says so.
+- **Canvas:** lies on the same background as the rail. It holds a 52px header with a line under it, a content column of at most 780px, and the command dock. A page has a column of at most 1240px instead.
+- **Pages:** about the missions of all workspaces, one file each in `components/pages/`. `parts.tsx` has what they share. A page is in `lib/pages.ts` once it is built, and never as a placeholder. Fuse opens with Home. Each page has a loading, an empty, and an error state. `App.tsx` only switches between them.
+- **Header:** breadcrumb on the left, the 5-stage switch in the center, and on the right the token pill once tokens were used, the telemetry pill, and the window buttons. On a page, its name takes the place of the breadcrumb and the switch. The token pill opens Usage.
+- **Drawers:** slide over the canvas from the right edge, under the header, and never move the content under them. Hardware opens from the telemetry pill. Settings has the names of the agents and the token usage, and opens from its row in the rail and from the Agents page.
 
 The window works down to 1180 x 720 without overflow.
 
-## Design tokens: Obsidian and Cobalt
+### The brain
 
-These values are locked. They are defined in `apps/desktop/renderer/src/index.css` and used through their Tailwind names.
+| Part | Where |
+| --- | --- |
+| The shape, and the place of each item. No browser needed, so tests can drive it | `renderer/src/lib/brain.ts` |
+| Which records are on it, and what belongs together | `renderer/src/lib/brainGraph.ts` |
+| Drawing the small dots, with WebGL 2 | `renderer/src/lib/brainRenderer.ts` |
+| Turning, picking, and the names on top | `renderer/src/components/brain/BrainMap.tsx` |
+| The panel next to it, with search and filters | `renderer/src/components/pages/BrainPage.tsx` |
+
+- A region is an agent, and a mission and its records stand with the agent that holds it now. Workspaces are in the cerebellum.
+- It shows the newest 60 of each kind and says how many it leaves out.
+- Everything on it can be reached in the panel, from the keyboard and without WebGL.
+- A frame must not measure the page. `widthOf` remembers what was measured once.
+
+### The skills
+
+`FUSE_SKILLS` in `packages/shared/src/skills.ts` describes the skills for the pages. The proxy's texts and the choice per message are in `services/fuse-proxy/src/skills.ts`. A skill needs both, and the typecheck and a test compare them. Fuse does not record which skill a message used, so never show a number for it.
+
+## Design tokens
+
+They are defined in `apps/desktop/renderer/src/index.css` and used through their Tailwind names. Never write a color into a component.
 
 | Tailwind name | Value | Use |
 | --- | --- | --- |
-| `shell` | `#050507` | Window frame and rail |
-| `canvas` | `#0C0E12` | Canvas container and drawer |
-| `card` | `#11141B` | Cards, dock, dialog, menus |
-| `raised` | `#12151C` | Active workspace row, tags |
-| `well` | `#080A0E` | Recessed pills, code, inputs |
-| `line` | white at 7% | Borders |
-| `line-strong` | white at 12% | The same border on hover |
-| `hover` | white at 4% | Hovered row or icon button |
-| `ink` | `#F4F5F7` | Primary text |
-| `dim` | `#9CA3AF` | Secondary text |
-| `mute` | `#6B7280` | Section labels, times, placeholders, separators |
-| `cobalt` | `#2563EB` | Current stage, active dot, focus ring of the dock and the idea box, primary button |
-| `cobalt-hover` | `#3B82F6` | Hovered primary button |
-| `cobalt-soft` | `#60A5FA` | Highlighted code |
+| `shell` | `#121318` | The window, under a light of `shell-lit` from the top left |
+| `card` | `#181A21` | Cards, drawers, menus |
+| `raised` | `#1F222B` | Buttons, dock, the active row, tooltips |
+| `well` | `#101116` | Recessed pills, code, inputs |
+| `line` | white at 9% | Borders |
+| `line-strong` | white at 20% | The same border on hover, and the edge of what floats |
+| `hover` | white at 6% | Hovered row or icon button |
+| `ink` | `#F2F4F8` | Primary text, and the primary button |
+| `dim` | `#A9B0BF` | Secondary text |
+| `mute` | `#8790A2` | Section labels, placeholders, separators |
+| `accent` | `#9CC3FF` | Focus, active dots, progress, bars of one series |
+| `accent-deep` | `#5F86C4` | The edge of the active row, stage, or choice |
+| `ok`, `warn`, `bad` | `#6FD08C`, `#F2A74B`, `#F28B82` | The word of a state, always as text too |
+| `mentor`, `agent`, `bot` | `#D28E05`, `#199E70`, `#3987E5` | One agent each, on every page and in every chart |
 
-`mute` is about 4:1 on the dark surfaces, below the 4.5:1 that WCAG AA asks for. Never use it for text the user must read to act. Use `dim` for that.
-
-The main process repeats `shell` as the window background in `apps/desktop/main/index.ts`, so change both together.
+The three agent colors pass a check for color blindness against `card`. In components they come from `PERSONA_COLORS`. The main process repeats `shell` as the window background in `apps/desktop/main/index.ts`, and the page that ends a sign-in repeats a few values, so change them together.
 
 ## UI rules
 
-The standard is a native app with the finish of Linear, Arc, or an Apple pro app. A screen that could be an AI-generated SaaS template is a defect.
+The standard is a native app with the finish of Linear, Arc, or an Apple pro app.
 
 ### Surfaces and space
 
-- Depth comes from the steps `shell`, `canvas`, `card`, from recessed `well` surfaces, and from `line` borders. The canvas and cards have a 1px inner top highlight (`shadow-specular`). Rows inside a list or card have no divider lines between them. Space does the grouping.
-- Only things that float (dock, dialog, menus, drawer) carry a shadow, and it is black, soft, and neutral.
-- Spacing sits on a 4px grid. Same thing, same size: one row height and one gap per list, 16px padding in every card.
-- Radii: 4 to 8px for tags, rows, inputs, and buttons, 12px for cards, 16px for the canvas, dock, and dialog. Only pills and status dots are fully round.
+- Use the shared classes in `index.css` before you write new ones: `card`, `row`, `btn`, `pill`, `badge`, `segments`, `field`, `dock`, `drawer`.
+- A card has 20px corners, 18px padding, a thin edge, and a faint accent in its lower right. `card-hero` adds a light from below, and only the main figures of Home have it.
+- Buttons, badges, and choices are pills. Rows and inputs have 10px corners, and the dock has 22px.
+- Rows inside a list or card have no divider lines between them. Space does the grouping. Spacing sits on a 4px grid.
+- Only things that float (dock, dialog, menus, drawer) carry a shadow, and it is black and soft.
 
 ### Color
 
-- Cobalt is reserved for the current lifecycle stage, active dots, the focused dock or idea box, and the primary button. The Fuse logo and highlighted code are the only other blue.
-- Load bars, selected rows, and keyboard focus rings are neutral.
-- Charts are neutral too: `ink`, `dim`, and `mute`, with a text label and a number for each series. A series keeps its shade: Fuse Mentor is `ink`, Fuse Agent is `dim`, and Fuse Bot is `mute`. Cobalt marks only what is active now.
-- A plain dot grid is the one background pattern, and only Board may use it.
-- Diff lines are the one place with green and red: a 10% tint behind added and removed lines, next to the + and - signs.
-- No gradients, glows, colored shadows, glass, `backdrop-blur`, or background shapes. No purple, violet, indigo, or magenta.
-- Errors use an alert icon, bright text, and a way to retry. There is no separate error color.
+- The accent marks what is active, focused, or done. The primary button is `ink` with dark text.
+- An agent keeps its color everywhere. A chart of one series uses the accent. Every series has a label and a number, so nothing depends on telling colors apart.
+- Diff lines have a 10% tint of green and red, next to the + and - signs.
+- No purple, violet, indigo, or magenta. No glass, `backdrop-blur`, or gradients on text. Light and gradients come from the shared classes only.
+- An error uses an alert icon, bright text, and a way to retry.
 
 ### Type and icons
 
-- Inter for interface text. JetBrains Mono for live metrics, branch names, paths, times, and code. Both fonts ship with the app. Every number uses `tabular-nums`.
-- Sizes are 11, 12, 13, and 14px, and 22px bold with -0.02em tracking for a mission title, a question, or a figure. The sign-in and idea headings are 32px bold with -0.03em. Other text is 400 or 500. The brand name is 600, and 16px on the sign-in screen.
-- `DotNumber` sets a number in 5 x 7 dots, in `ink` and without a glow, like a readout on the electrical panel. It is for the one or two main figures of a page, and nothing else. Smaller figures are 22px bold.
-- Sentence case, with one exception: rail section labels are uppercase, 11px, `tracking-wider`, in `mute`.
-- Icons come from `lucide-react`, 14 to 16px with a 1.5 stroke, in the color of the text beside them. No emoji, sparkles, robots, rockets, or wands, and no icon inside a tile or circle.
+- Inter for interface text. JetBrains Mono for live metrics, branch names, paths, and code. Both fonts ship with the app. Every number uses `tabular-nums`.
+- Page titles are 30px and mission titles 26px, both light (300) with -0.02em. Card titles are 15px medium. Other text is 11 to 14px, 400 or 500.
+- `DotNumber` sets a count in 5 x 7 dots. It is for the main figures of a page.
+- Sentence case, with one exception: the section labels of the rail are uppercase, 11px, `tracking-wider`, in `mute`.
+- Icons come from `lucide-react`, 14 to 16px with a 1.5 stroke, in the color of the text beside them. No emoji, sparkles, robots, rockets, or wands.
+- The three characters (`BotAvatar.tsx`) stand next to the name of their agent and nowhere else. They are drawn as vectors, so scale them and never recolor them.
 
 ### Controls and motion
 
 - A delete asks in place, inside the row: `Delete?`, Confirm, and Cancel. The keyboard starts on Cancel.
 - Every control has hover, pressed, disabled, and focus states, works from the keyboard, and shows a 2px focus ring.
-- Transitions name their properties and take 120ms with `ease-out`. Never animate width, height, or layout position. Nothing loops, pulses, or bounces.
-- A status dot always has a text equivalent: solid is on, hollow is off, cobalt is active.
+- Transitions name their properties and take 120ms with `ease-out`. Never animate width, height, or layout position.
+- Two things may move on their own: the brain, which turns slowly and has a stop button, and the line to an agent that works. Both stand still when the computer asks for less motion.
+- A status dot always has a text equivalent: solid is on, hollow is off, accent is active.
 
 ### Copy and data
 
+- The page calls Fuse Mentor, Fuse Agent, and Fuse Bot "agents". The code calls them personas.
 - Short and literal, no marketing words, greetings, or exclamation marks. No trailing period on labels, headings, and one-line descriptions.
 - Leave out a metric that was not measured. Never print "Not measured", and never ship invented numbers.
-- The UI must not suggest that an agent will act when none will. The dock says what Send does, for example "Fuse Mentor answers. Nothing is built yet", or "Answers, or builds what you ask for". Use the persona's name as the user set it.
+- The UI must not suggest that an agent will act when none will. The dock says what Send does, for example "Fuse Mentor answers. Nothing is built yet", or "Answers, or builds what you ask for". Use the name the user gave.
 
 ### Window
 

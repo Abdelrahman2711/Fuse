@@ -30,7 +30,7 @@ export function BuildGate({ title, agentName, onViewSpec, onGrant, granting, err
         <p className="truncate text-dim" title={title}>
           {title}
         </p>
-        <h1 className="mt-1 text-title font-bold">Allow {agentName} to build</h1>
+        <h1 className="mt-1 text-title font-light">Allow {agentName} to build</h1>
         <p className="mt-1.5 text-dim">The spec is locked. Before the first line of code, decide what Fuse may do here</p>
 
         <section aria-label="Permissions" className="card mt-6 space-y-4 p-4 shadow-specular">

@@ -1,3 +1,4 @@
+import type { DirectorDispatch } from './director.ts';
 import type { BuildEngine } from './engine.ts';
 import type { LifecycleStage } from './mission.ts';
 import type { MissionSpec } from './spec-checkpoints.ts';
@@ -44,6 +45,14 @@ export interface AgentRun {
   startedAt: number;
   /** Epoch milliseconds, or null while it runs. */
   endedAt: number | null;
+}
+
+/** What a run was told and what it did, as it is on record. */
+export interface RunRecord {
+  /** Null for a run from before orders were stored. */
+  dispatch: DirectorDispatch | null;
+  /** Oldest first. Consecutive `text` pieces are joined. */
+  events: AgentStreamEvent[];
 }
 
 /** Why a local run was refused: the model would leave the machine too little RAM. */
